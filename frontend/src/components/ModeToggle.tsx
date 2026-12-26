@@ -1,36 +1,46 @@
 import React from 'react';
-import { Code2, Sparkles } from 'lucide-react';
+
+interface SegmentedProps<T extends string> {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}
+
+/** A row of mutually exclusive choices. Used for the reading mode, the view and the run version. */
+export function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
+  return (
+    <div role="group" aria-label={label} className="flex max-w-full overflow-x-auto rounded border border-ink">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+          className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-small font-semibold -outline-offset-2 focus-visible:outline-offset-[-4px] ${
+            option.value === value ? 'bg-ink text-white focus-visible:outline-white' : 'hover:bg-water-light'
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 interface ModeToggleProps {
   isDevMode: boolean;
-  onToggle: (devMode: boolean) => void;
+  onToggle: (isDevMode: boolean) => void;
 }
 
-export const ModeToggle: React.FC<ModeToggleProps> = ({ isDevMode, onToggle }) => {
-  return (
-    <div className="flex items-center bg-slate-900 border border-slate-700 p-1 rounded-xl shadow-inner">
-      <button
-        onClick={() => onToggle(false)}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-          !isDevMode
-            ? 'bg-sky-600 text-white shadow-sm'
-            : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <Sparkles className="w-3.5 h-3.5" />
-        <span>Non-Developer</span>
-      </button>
-      <button
-        onClick={() => onToggle(true)}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-          isDevMode
-            ? 'bg-indigo-600 text-white shadow-sm'
-            : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <Code2 className="w-3.5 h-3.5" />
-        <span>Developer</span>
-      </button>
-    </div>
-  );
-};
+export const ModeToggle: React.FC<ModeToggleProps> = ({ isDevMode, onToggle }) => (
+  <Segmented
+    label="Reading mode"
+    value={isDevMode ? 'developer' : 'plain'}
+    options={[
+      { value: 'plain', label: 'Plain language' },
+      { value: 'developer', label: 'Developer' },
+    ]}
+    onChange={(mode) => onToggle(mode === 'developer')}
+  />
+);

@@ -1,111 +1,86 @@
 import dagre from 'dagre';
-import { Node, Edge, MarkerType } from '@xyflow/react';
-import { DagResponse, SpanResponse } from '../types/api';
+import { Edge, MarkerType, Node } from '@xyflow/react';
+import { Step, Version } from './trace';
 
-const NODE_WIDTH = 280;
-const NODE_HEIGHT = 100;
+const NODE_WIDTH = 260;
+const NODE_HEIGHT = 68;
 
 export interface DagNodeData extends Record<string, unknown> {
-  span: SpanResponse;
-  isRootCause: boolean;
-  rootCauseType?: 'originating' | 'propagated' | null;
-  onSelect: (span: SpanResponse) => void;
+  step: Step;
+  isHorizontal: boolean;
   isSelected: boolean;
+  isDevMode: boolean;
+  onSelect: (spanId: string) => void;
 }
 
-export function transformDagToReactFlow(
-  dag: DagResponse,
-  selectedSpanId: string | null,
-  onSelectSpan: (span: SpanResponse) => void
-): { nodes: Node[]; edges: Edge[] } {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'TB', nodesep: 50, ranksep: 70 });
-  g.setDefaultEdgeLabel(() => ({}));
+export interface GraphLayout {
+  isHorizontal: boolean;
+  positions: Map<string, { x: number; y: number }>;
+}
 
-  // 1. Add nodes to Dagre
-  dag.spans.forEach((span) => {
-    g.setNode(span.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-  });
+/**
+ * Runs top to bottom, or left to right when many steps share a parent and a
+ * vertical layout would be too wide to read. Independent of selection, so
+ * clicking a step never moves the graph.
+ */
+export function layOutGraph(version: Version): GraphLayout {
+  const vertical = arrange(version, 'TB');
+  const { width = 0, height = 0 } = vertical.graph();
+  const isHorizontal = width > height * 1.5;
+  const graph = isHorizontal ? arrange(version, 'LR') : vertical;
+  const positions = new Map(
+    version.steps.map((step) => {
+      const { x, y } = graph.node(step.span.id);
+      return [step.span.id, { x: x - NODE_WIDTH / 2, y: y - NODE_HEIGHT / 2 }];
+    }),
+  );
+  return { isHorizontal, positions };
+}
 
-  // 2. Add parent-child edges to Dagre
-  dag.spans.forEach((span) => {
-    if (span.parent_span_id) {
-      g.setEdge(span.parent_span_id, span.id);
-    }
-  });
+function arrange(version: Version, rankdir: 'TB' | 'LR') {
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({ rankdir, nodesep: rankdir === 'TB' ? 40 : 24, ranksep: 56 });
+  graph.setDefaultEdgeLabel(() => ({}));
+  version.steps.forEach((step) => graph.setNode(step.span.id, { width: NODE_WIDTH, height: NODE_HEIGHT }));
+  version.steps.forEach((step) => step.parentId && graph.setEdge(step.parentId, step.span.id));
+  version.links.forEach((link) => graph.setEdge(link.from, link.to));
+  dagre.layout(graph);
+  return graph;
+}
 
-  // 3. Compute layout
-  dagre.layout(g);
+export function toNodes(
+  version: Version,
+  { isHorizontal, positions }: GraphLayout,
+  selectedId: string | null,
+  isDevMode: boolean,
+  onSelect: (spanId: string) => void,
+): Node<DagNodeData>[] {
+  return version.steps.map((step) => ({
+    id: step.span.id,
+    type: 'spanNode',
+    position: positions.get(step.span.id)!,
+    width: NODE_WIDTH,
+    height: NODE_HEIGHT,
+    data: { step, isHorizontal, isDevMode, onSelect, isSelected: step.span.id === selectedId },
+  }));
+}
 
-  // 4. Construct React Flow nodes
-  const nodes: Node[] = dag.spans.map((span) => {
-    const nodeWithPos = g.node(span.id);
-    const x = nodeWithPos ? nodeWithPos.x - NODE_WIDTH / 2 : 0;
-    const y = nodeWithPos ? nodeWithPos.y - NODE_HEIGHT / 2 : 0;
-
-    const isRootCause = Boolean(
-      span.is_root_cause || (dag.root_cause && dag.root_cause.span_id === span.id)
-    );
-
+export function toEdges(version: Version): Edge[] {
+  const byId = new Map(version.steps.map((step) => [step.span.id, step]));
+  const edge = (from: string, to: string, isLink: boolean): Edge => {
+    const isBad = byId.get(to)!.role === 'after' && byId.get(from)!.role !== null;
+    const color = !isBad ? '#4A514E' : byId.get(to)!.tone === 'failure' ? '#E8623A' : '#DDB02F';
     return {
-      id: span.id,
-      type: 'spanNode',
-      position: { x, y },
-      data: {
-        span,
-        isRootCause,
-        rootCauseType: span.root_cause_type,
-        onSelect: onSelectSpan,
-        isSelected: selectedSpanId === span.id,
-      } as DagNodeData,
+      id: `${isLink ? 'link' : 'parent'}-${from}-${to}`,
+      source: from,
+      target: to,
+      type: 'smoothstep',
+      style: { stroke: color, strokeWidth: isBad ? 4 : 1.5, strokeDasharray: isLink ? '5 4' : undefined },
+      markerEnd: isBad ? undefined : { type: MarkerType.ArrowClosed, color },
     };
-  });
-
-  // 5. Construct React Flow edges
-  const edges: Edge[] = [];
-
-  // Direct parent-child causal links (Solid)
-  dag.spans.forEach((span) => {
-    if (span.parent_span_id) {
-      const isRunning = span.status === 'running';
-      const isFailing = span.status === 'failed' || span.effective_verdict === 'failure';
-
-      edges.push({
-        id: `e-${span.parent_span_id}-${span.id}`,
-        source: span.parent_span_id,
-        target: span.id,
-        animated: isRunning,
-        style: {
-          stroke: isFailing ? '#ef4444' : isRunning ? '#38bdf8' : '#475569',
-          strokeWidth: isFailing ? 2.5 : 2,
-        },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: isFailing ? '#ef4444' : isRunning ? '#38bdf8' : '#64748b',
-        },
-      });
-    }
-  });
-
-  // Data-flow edges from span_links (Dashed)
-  if (dag.links && Array.isArray(dag.links)) {
-    dag.links.forEach((link) => {
-      edges.push({
-        id: `link-${link.from_span_id}-${link.to_span_id}`,
-        source: link.from_span_id,
-        target: link.to_span_id,
-        style: {
-          stroke: '#94a3b8',
-          strokeDasharray: '5,5',
-          strokeWidth: 1.5,
-        },
-        markerEnd: {
-          type: MarkerType.Arrow,
-          color: '#94a3b8',
-        },
-      });
-    });
-  }
-
-  return { nodes, edges };
+  };
+  return [
+    ...version.steps.filter((s) => s.parentId).map((s) => edge(s.parentId!, s.span.id, false)),
+    ...version.links.map((l) => edge(l.from, l.to, true)),
+  ];
 }

@@ -742,21 +742,22 @@ Transform to React Flow format:
 | Node label          | Function name              | Plain-English step name         |
 | Node badge          | `latency_ms` + `tokens`   | `pass` / `warning` / `failure` |
 | Inspector panel     | Raw JSON input/output      | Evaluation `summary` text       |
-| Color coding        | By `SpanKind`              | By `EvaluationVerdict`          |
+| Color coding        | By `EvaluationVerdict`     | By `EvaluationVerdict`          |
 | Mutation form       | JSON editor                | Simple text input               |
 
 ### Color Palette
 
-| SpanKind / Verdict   | Color (hex) | Usage                    |
-| -------------------- | ----------- | ------------------------ |
-| `llm_call`           | `#8B5CF6`   | Purple — AI/LLM nodes    |
-| `tool_call`          | `#3B82F6`   | Blue — external tools     |
-| `retrieval`          | `#06B6D4`   | Cyan — RAG steps          |
-| `processing`         | `#6B7280`   | Gray — logic steps        |
-| `agent_decision`     | `#F59E0B`   | Amber — decision nodes    |
-| `pass` verdict       | `#22C55E`   | Green — healthy           |
-| `warning` verdict    | `#F59E0B`   | Amber — needs review      |
-| `failure` verdict    | `#EF4444`   | Red — broken              |
+Combination 341 from Sanzo Wada's *A Dictionary of Color Combinations*, plus Yellow Ocher from the same
+book. The values live in `frontend/tailwind.config.js`. Colour shows the **result** of a step in both
+modes, always next to the word for it. The span kind is written as text.
+
+| Token   | Book name           | Color (hex) | Usage                                             |
+| ------- | ------------------- | ----------- | ------------------------------------------------- |
+| `moss`  | Cossack Green       | `#24521D`   | Passed                                            |
+| `flare` | Grenadine Pink      | `#E8623A`   | Failed. Solid block: the first step to go wrong   |
+| `ocher` | Yellow Ocher        | `#DDB02F`   | Warning                                           |
+| `water` | Light Glaucous Blue | `#A3CADD`   | Run list, selected step                           |
+| `ink`   | Deep Slate Olive    | `#1E201E`   | Text, borders, main buttons                       |
 
 ---
 

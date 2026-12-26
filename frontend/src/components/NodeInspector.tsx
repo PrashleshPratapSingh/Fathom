@@ -1,325 +1,225 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, Copy, Check, RotateCcw, AlertTriangle, CheckCircle2, XCircle, 
-  Sparkles, Code2, Clock, Coins, ShieldAlert, FileText, ChevronRight 
-} from 'lucide-react';
-import axios from 'axios';
-import { SpanResponse, EvaluationResponse, RewindResponse } from '../types/api';
+import React, { useState } from 'react';
+import { EvaluationResponse, RewindResponse, RunResponse, SpanResponse } from '../types/api';
+import { formatDuration, stepName } from '../utils/format';
+import { evaluationOf, explanationOf, KIND_LABEL, Step, TONE_LABEL } from '../utils/trace';
+import { Payload } from './Payload';
+import { RewindEditor } from './RewindEditor';
+import { TONE_TEXT, ToneMark } from './ToneMark';
 
 interface NodeInspectorProps {
-  span: SpanResponse | null;
-  runId: string;
+  step: Step;
+  stepCount: number;
+  run: RunResponse;
+  /** The step this one was rewound from, if any. */
+  previous: SpanResponse | null;
   isDevMode: boolean;
-  onClose: () => void;
-  onRewindSuccess: () => void;
+  onBack: () => void;
+  onRewound: (result: RewindResponse) => void;
 }
 
-export const NodeInspector: React.FC<NodeInspectorProps> = ({
-  span,
-  runId,
-  isDevMode,
-  onClose,
-  onRewindSuccess,
+const VERDICT = { pass: 'pass', warning: 'warning', failure: 'failure', error: 'unchecked' } as const;
+
+const Check: React.FC<{ name: string; evaluation: EvaluationResponse; children: React.ReactNode }> = ({
+  name,
+  evaluation,
+  children,
 }) => {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [editedInputJson, setEditedInputJson] = useState<string>('');
-  const [jsonError, setJsonError] = useState<string | null>(null);
-  const [isRewinding, setIsRewinding] = useState(false);
-  const [rewindMessage, setRewindMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (span) {
-      setEditedInputJson(JSON.stringify(span.input_data || {}, null, 2));
-      setJsonError(null);
-      setRewindMessage(null);
-    }
-  }, [span]);
-
-  if (!span) return null;
-
-  const handleCopy = (key: string, data: any) => {
-    navigator.clipboard.writeText(typeof data === 'string' ? data : JSON.stringify(data, null, 2));
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
-
-  const handleInputChange = (val: string) => {
-    setEditedInputJson(val);
-    try {
-      JSON.parse(val);
-      setJsonError(null);
-    } catch (e: any) {
-      setJsonError(e.message);
-    }
-  };
-
-  const handleRewind = async () => {
-    if (jsonError) return;
-    let parsedInput: Record<string, any>;
-    try {
-      parsedInput = JSON.parse(editedInputJson);
-    } catch {
-      setJsonError("Invalid JSON payload");
-      return;
-    }
-
-    setIsRewinding(true);
-    setRewindMessage(null);
-    try {
-      const res = await axios.post<RewindResponse>(`/api/v1/runs/${runId}/rewind`, {
-        span_id: span.id,
-        mutated_input: parsedInput,
-        re_execute: true,
-      });
-
-      if (res.data.success) {
-        setRewindMessage(res.data.message);
-        setTimeout(() => {
-          onRewindSuccess();
-        }, 800);
-      }
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || err.message || "Failed to rewind span";
-      setRewindMessage(`Error: ${msg}`);
-    } finally {
-      setIsRewinding(false);
-    }
-  };
-
-  // Find Phase 3 Judge evaluation
-  const judgeEval = span.evaluations?.find(e => e.phase === 'judge_llm');
-  const toolEval = span.evaluations?.find(e => e.phase === 'tool_check');
-  const driftEval = span.evaluations?.find(e => e.phase === 'semantic_drift');
-
-  const reasoning = judgeEval?.details?.reasoning || span.error_message;
-  const suggestedFix = judgeEval?.details?.suggested_fix;
-
+  const tone = VERDICT[evaluation.verdict];
   return (
-    <div className="fixed right-0 top-0 bottom-0 w-[480px] bg-slate-900/95 border-l border-slate-700/80 shadow-2xl backdrop-blur-xl flex flex-col z-50 animate-in slide-in-from-right duration-300">
-      {/* Header */}
-      <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/40">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs uppercase font-mono tracking-wider text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
-              {span.kind}
-            </span>
-            {span.effective_verdict && (
-              <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded ${
-                span.effective_verdict === 'pass' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' :
-                span.effective_verdict === 'warning' ? 'bg-amber-950 text-amber-400 border border-amber-800' :
-                'bg-red-950 text-red-400 border border-red-800'
-              }`}>
-                {span.effective_verdict}
-              </span>
-            )}
-          </div>
-          <h2 className="text-base font-bold text-slate-100 mt-1 truncate" title={span.name}>
-            {span.name}
-          </h2>
-        </div>
-        <button
-          onClick={onClose}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
+    <li className="border-t border-rule py-3">
+      <div className="flex items-center justify-between gap-4">
+        <span className="font-semibold">{name}</span>
+        <span className={`flex items-center gap-2 text-small font-semibold ${TONE_TEXT[tone]}`}>
+          <ToneMark tone={tone} />
+          {evaluation.verdict === 'error' ? 'Did not finish' : TONE_LABEL[tone]}
+        </span>
       </div>
+      <div className="mt-1 text-small">{evaluation.verdict === 'error' ? evaluation.error_message : children}</div>
+    </li>
+  );
+};
 
-      {/* Content scroll area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs text-slate-300">
-        {/* NON-DEVELOPER VIEW */}
-        {!isDevMode ? (
-          <div className="space-y-4">
-            {/* Verdict Card */}
-            <div className={`p-4 rounded-xl border ${
-              span.effective_verdict === 'pass' ? 'bg-emerald-950/30 border-emerald-800/80 text-emerald-200' :
-              span.effective_verdict === 'warning' ? 'bg-amber-950/30 border-amber-800/80 text-amber-200' :
-              'bg-red-950/30 border-red-800/80 text-red-200'
-            }`}>
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2 font-semibold text-sm">
-                  {span.effective_verdict === 'pass' ? <CheckCircle2 className="w-5 h-5 text-emerald-400" /> :
-                   span.effective_verdict === 'warning' ? <AlertTriangle className="w-5 h-5 text-amber-400" /> :
-                   <XCircle className="w-5 h-5 text-red-400" />}
-                  <span>Step Evaluation: {span.effective_verdict?.toUpperCase() || 'EVALUATED'}</span>
-                </div>
-                <span className="text-[10px] bg-slate-900/60 px-2 py-0.5 rounded text-slate-400 font-mono">
-                  AI-Generated
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                {judgeEval?.summary || "This step finished execution without critical alerts."}
-              </p>
-            </div>
+/** Similarity on a 0 to 1 scale, with the pass mark. */
+const DriftScale: React.FC<{ score: number; threshold: number }> = ({ score, threshold }) => {
+  const at = `${Math.min(1, Math.max(0, score)) * 100}%`;
+  return (
+    <div aria-hidden="true" className="relative mt-2 h-3 bg-water-light">
+      <div className={`h-full ${score < threshold ? 'bg-flare' : 'bg-moss'}`} style={{ width: at }} />
+      <div className="absolute -bottom-1 -top-1 w-0.5 bg-ink" style={{ left: `${threshold * 100}%` }} />
+    </div>
+  );
+};
 
-            {/* Why It Matters */}
-            {reasoning && (
-              <div className="bg-slate-800/50 p-3.5 rounded-xl border border-slate-700/60 space-y-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5" />
-                  Why It Matters
-                </span>
-                <p className="text-xs text-slate-200 leading-relaxed font-sans">{reasoning}</p>
-              </div>
-            )}
+const Checks: React.FC<{ span: SpanResponse }> = ({ span }) => {
+  const tool = evaluationOf(span, 'tool_check');
+  const drift = evaluationOf(span, 'semantic_drift');
+  const judge = evaluationOf(span, 'judge_llm');
+  if (!tool && !drift && !judge) return null;
 
-            {/* Suggested Fix */}
-            {suggestedFix && (
-              <div className="bg-amber-950/20 p-3.5 rounded-xl border border-amber-800/50 space-y-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Suggested Action
-                </span>
-                <p className="text-xs text-amber-200 leading-relaxed font-sans">{suggestedFix}</p>
-              </div>
-            )}
-          </div>
-        ) : (
-          /* DEVELOPER VIEW */
-          <div className="space-y-4">
-            {/* Quick Metrics Grid */}
-            <div className="grid grid-cols-2 gap-2 text-slate-300">
-              <div className="bg-slate-800/60 border border-slate-700/50 p-2.5 rounded-lg">
-                <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span className="text-[11px]">Latency</span>
-                </div>
-                <span className="text-sm font-bold text-slate-100 font-mono">{span.latency_ms.toFixed(1)} ms</span>
-              </div>
-              <div className="bg-slate-800/60 border border-slate-700/50 p-2.5 rounded-lg">
-                <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                  <Coins className="w-3.5 h-3.5" />
-                  <span className="text-[11px]">Tokens</span>
-                </div>
-                <span className="text-sm font-bold text-slate-100 font-mono">{span.token_count}</span>
-              </div>
-            </div>
-
-            {/* Phase Diagnostics */}
-            <div className="bg-slate-800/40 border border-slate-700/60 p-3 rounded-xl space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Evaluation Diagnostics
-              </span>
-              {toolEval && (
-                <div className="flex items-center justify-between text-xs py-1 border-b border-slate-800">
-                  <span className="text-slate-400">Phase 1 (Tool Check):</span>
-                  <span className="font-mono text-emerald-400">HTTP {toolEval.details?.http_status || 200}</span>
-                </div>
-              )}
-              {driftEval && (
-                <div className="flex items-center justify-between text-xs py-1 border-b border-slate-800">
-                  <span className="text-slate-400">Phase 2 (Cosine Similarity):</span>
-                  <span className="font-mono text-sky-400">{driftEval.score?.toFixed(3) || 'N/A'}</span>
-                </div>
-              )}
-              {judgeEval && (
-                <div className="flex items-center justify-between text-xs py-1">
-                  <span className="text-slate-400">Phase 3 Model:</span>
-                  <span className="font-mono text-indigo-400">{judgeEval.details?.judge_model || 'gpt-4o-mini'}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Raw JSON Inputs & Outputs */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Input Payload</span>
-                <button
-                  onClick={() => handleCopy('input', span.input_data)}
-                  className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200"
-                >
-                  {copiedKey === 'input' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>Copy</span>
-                </button>
-              </div>
-              <pre className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg font-mono text-[11px] overflow-x-auto text-slate-300 max-h-40">
-                {JSON.stringify(span.input_data, null, 2)}
-              </pre>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Output Payload</span>
-                <button
-                  onClick={() => handleCopy('output', span.output_data)}
-                  className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200"
-                >
-                  {copiedKey === 'output' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>Copy</span>
-                </button>
-              </div>
-              <pre className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg font-mono text-[11px] overflow-x-auto text-slate-300 max-h-40">
-                {JSON.stringify(span.output_data, null, 2)}
-              </pre>
-            </div>
-
-            {span.error_message && (
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-red-400">Stack Trace</span>
-                <pre className="p-2.5 bg-red-950/30 border border-red-800/60 rounded-lg font-mono text-[11px] text-red-300 overflow-x-auto max-h-36">
-                  {span.error_message}
-                </pre>
-              </div>
-            )}
-          </div>
+  const threshold = drift?.details?.drift_threshold;
+  const judgeModel: string | undefined = judge?.details?.judge_model;
+  return (
+    <section>
+      <h3 className="pb-2 font-semibold">Checks</h3>
+      <ul className="border-b border-rule">
+        {tool && (
+          <Check name="Response" evaluation={tool}>
+            {tool.details?.schema_valid === false ? 'Input does not match the expected schema. ' : ''}
+            {tool.details?.http_status ? `HTTP status ${tool.details.http_status}. ` : ''}
+            {tool.details?.error ?? ''}
+            {!tool.details?.http_status && !tool.details?.error && tool.details?.schema_valid !== false && 'No errors in the response.'}
+          </Check>
         )}
-
-        {/* TIME-TRAVEL REWIND SECTION (Section 10.5 & 18 U-04) */}
-        <div className="mt-6 pt-4 border-t border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <RotateCcw className="w-4 h-4 text-purple-400" />
-              Time-Travel Mutation Editor
-            </span>
-            <span className="text-[10px] text-slate-400">Fix & Re-execute Downstream</span>
-          </div>
-
-          <p className="text-[11px] text-slate-400">
-            Edit the parameters below. When submitted, Fathom branches the execution and re-runs all dependent steps without modifying past history.
-          </p>
-
-          <textarea
-            value={editedInputJson}
-            onChange={(e) => handleInputChange(e.target.value)}
-            rows={5}
-            className={`w-full p-2.5 rounded-lg bg-slate-950 font-mono text-xs text-slate-200 border transition-colors focus:outline-none ${
-              jsonError ? 'border-red-500 focus:border-red-400' : 'border-slate-700 focus:border-purple-500'
-            }`}
-          />
-
-          {jsonError && (
-            <p className="text-[11px] text-red-400 font-mono">
-              Syntax error: {jsonError}
-            </p>
-          )}
-
-          {rewindMessage && (
-            <div className={`p-2.5 rounded-lg text-xs ${
-              rewindMessage.startsWith('Error') ? 'bg-red-950/40 text-red-300 border border-red-800' : 'bg-emerald-950/40 text-emerald-300 border border-emerald-800'
-            }`}>
-              {rewindMessage}
-            </div>
-          )}
-
-          <button
-            onClick={handleRewind}
-            disabled={isRewinding || Boolean(jsonError)}
-            className="w-full py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-purple-600/30 transition-all"
-          >
-            {isRewinding ? (
+        {drift && (
+          <Check name="Output matches input" evaluation={drift}>
+            {typeof threshold === 'number' && typeof drift.score === 'number' ? (
               <>
-                <RotateCcw className="w-4 h-4 animate-spin" />
-                <span>Re-executing Downstream Steps...</span>
+                Similarity {drift.score.toFixed(2)}, needs {threshold.toFixed(2)} or more.
+                <DriftScale score={drift.score} threshold={threshold} />
               </>
             ) : (
-              <>
-                <RotateCcw className="w-4 h-4" />
-                <span>Rewind & Re-Run From Here</span>
-              </>
+              drift.details?.note ?? drift.summary ?? 'No similarity score was recorded.'
             )}
+            {typeof threshold === 'number' && drift.details?.note && <p className="mt-2">{drift.details.note}</p>}
+          </Check>
+        )}
+        {judge && (
+          <Check name="Review" evaluation={judge}>
+            {judgeModel?.includes('heuristic')
+              ? 'Judged by built-in rules. No model was called.'
+              : judgeModel
+                ? `Judged by ${judgeModel}.`
+                : 'The reviewing model was not recorded.'}
+            {typeof judge.score === 'number' && ` Score ${judge.score.toFixed(2)} out of 1.`}
+          </Check>
+        )}
+      </ul>
+    </section>
+  );
+};
+
+export const NodeInspector: React.FC<NodeInspectorProps> = ({
+  step,
+  stepCount,
+  run,
+  previous,
+  isDevMode,
+  onBack,
+  onRewound,
+}) => {
+  const { span, tone } = step;
+  const [isEditing, setIsEditing] = useState(false);
+
+  const judge = evaluationOf(span, 'judge_llm');
+  const explanation = explanationOf(span);
+  const reasoning: string | undefined = judge?.details?.reasoning;
+  const suggestedFix: string | undefined = judge?.details?.suggested_fix;
+  const isRunOpen = run.status === 'running';
+  const isSimulated =
+    Boolean(span.origin_span_id) && String(span.output_data?.result ?? '').startsWith('Re-executed output generated for:');
+
+  const facts: [string, string][] = [
+    ['Kind', KIND_LABEL[span.kind] ?? span.kind],
+    ['Took', span.latency_ms > 0 ? formatDuration(span.latency_ms) : 'Not recorded'],
+    ...(span.token_count > 0 ? ([['Tokens', span.token_count.toLocaleString()]] as [string, string][]) : []),
+    ...(span.model_name ? ([['Model', span.model_name]] as [string, string][]) : []),
+  ];
+
+  const editButton = !isRunOpen && (
+    <button type="button" onClick={() => setIsEditing(true)} className="link">
+      Edit and rewind
+    </button>
+  );
+
+  return (
+    <article className="space-y-7 px-6 pb-12 pt-6">
+      <header>
+        <button type="button" onClick={onBack} className="link mb-5 wide:hidden">
+          Back to all steps
+        </button>
+        <p className="text-small text-ink-soft">
+          Step {step.number} of {stepCount}
+        </p>
+        <h2 className="break-words text-title font-bold">{stepName(span.name, isDevMode)}</h2>
+        <p className={`mt-2 flex items-center gap-2 font-semibold ${TONE_TEXT[tone]}`}>
+          <ToneMark tone={tone} />
+          {TONE_LABEL[tone]}
+          {step.role === 'origin' && tone === 'failure' && ', and the first to go wrong'}
+        </p>
+        {tone === 'held' ? (
+          <p className="mt-3">
+            {span.status === 'pending'
+              ? 'This step may change something outside the agent, so the rewind did not run it.'
+              : `This step was ${span.status}.`}
+          </p>
+        ) : (
+          explanation && <p className="mt-3 max-w-[65ch] break-words">{explanation}</p>
+        )}
+        {isSimulated && (
+          <p className="mt-3 bg-ocher-light p-3 text-small">
+            This output is a placeholder. No model answered, because the server has no API key or the call failed.
+          </p>
+        )}
+      </header>
+
+      {suggestedFix && tone !== 'pass' && tone !== 'held' && (
+        <section>
+          <h3 className="font-semibold">What to try</h3>
+          <p className="mt-1 max-w-[65ch]">{suggestedFix}</p>
+        </section>
+      )}
+
+      {isEditing ? (
+        <RewindEditor
+          span={span}
+          runId={run.id}
+          isDevMode={isDevMode}
+          onCancel={() => setIsEditing(false)}
+          onRewound={onRewound}
+        />
+      ) : (
+        !isDevMode &&
+        !isRunOpen && (
+          <button type="button" onClick={() => setIsEditing(true)} className="btn">
+            Edit the input and rewind
           </button>
-        </div>
-      </div>
-    </div>
+        )
+      )}
+      {isRunOpen && (
+        <p className="text-small text-ink-soft">You can rewind this step once the run is marked finished.</p>
+      )}
+
+      {isDevMode && (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+            {facts.map(([label, value]) => (
+              <React.Fragment key={label}>
+                <dt className="text-ink-soft">{label}</dt>
+                <dd className="break-words">{value}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+          {span.error_message && (
+            <section>
+              <h3 className="font-semibold">Error</h3>
+              <pre className="mt-2 whitespace-pre-wrap break-words bg-flare-light p-3 font-code text-[0.8125rem] leading-5">
+                {span.error_message}
+              </pre>
+            </section>
+          )}
+          {tone !== 'held' && <Checks span={span} />}
+          {reasoning && reasoning !== explanation && tone !== 'held' && (
+            <section>
+              <h3 className="font-semibold">Reviewer's reasoning</h3>
+              <p className="mt-1 max-w-[65ch] break-words">{reasoning}</p>
+            </section>
+          )}
+          {!isEditing && (
+            <Payload title="Input" value={span.input_data} previous={previous?.input_data} action={editButton} />
+          )}
+          <Payload title="Output" value={span.output_data} previous={previous?.output_data} />
+        </>
+      )}
+    </article>
   );
 };

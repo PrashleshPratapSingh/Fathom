@@ -1,25 +1,62 @@
+@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource-variable/spline-sans-mono';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
   body {
-    @apply bg-slate-950 text-slate-100;
+    @apply bg-white font-sans text-base text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.ink.DEFAULT');
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: theme('colors.ink.soft') transparent;
+  }
+
+  ::selection {
+    background: theme('colors.water.DEFAULT');
   }
 }
 
-/* Custom dark scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: #0f172a;
-}
-::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center rounded border border-ink bg-white px-3 py-1.5 text-small font-semibold text-ink;
+  }
+  .btn:hover:not(:disabled) {
+    @apply bg-water-light;
+  }
+  .btn:disabled {
+    @apply cursor-not-allowed border-rule text-ink-soft;
+  }
+  .btn-main {
+    @apply bg-ink text-white;
+  }
+  .btn-main:hover:not(:disabled) {
+    @apply bg-ink-soft;
+  }
+  .btn-main:disabled {
+    @apply bg-water-light;
+  }
+  .link {
+    @apply rounded-sm py-1 text-small font-semibold underline decoration-water-dark decoration-2 underline-offset-4;
+  }
+  .link:hover {
+    @apply decoration-ink;
+  }
+  .field {
+    @apply w-full rounded border border-ink-soft bg-white px-3 py-2 text-ink placeholder:text-ink-soft;
+  }
 }

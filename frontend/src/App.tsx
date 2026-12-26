@@ -1,180 +1,324 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
-import { RunList } from './components/RunList';
-import { DagCanvas } from './components/DagCanvas';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DepthChart } from './components/DepthChart';
+import { ModeToggle, Segmented } from './components/ModeToggle';
 import { NodeInspector } from './components/NodeInspector';
-import { ModeToggle } from './components/ModeToggle';
-import { RunResponse, DagResponse, SpanResponse } from './types/api';
-import { RotateCcw, AlertCircle, RefreshCw } from 'lucide-react';
+import { RunList } from './components/RunList';
+import { DagResponse, RewindResponse, RunResponse } from './types/api';
+import { checkRun, errorText, getDag, getRuns } from './utils/api';
+import { stepName } from './utils/format';
+import { buildVersions, describeVersion } from './utils/trace';
+
+const DagCanvas = lazy(() => import('./components/DagCanvas'));
+
+type View = 'timeline' | 'graph';
+type Pane = 'runs' | 'run' | 'step';
+
+const MODE_KEY = 'fathom.mode';
+
+/** Run, version, step and view live in the address bar, so a finding can be shared as a link. */
+function readUrl() {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    runId: params.get('run'),
+    versionId: params.get('version') ?? 'original',
+    stepId: params.get('step'),
+    view: (params.get('view') === 'graph' ? 'graph' : 'timeline') as View,
+  };
+}
+
+function readMode(): boolean {
+  try {
+    return localStorage.getItem(MODE_KEY) !== 'plain';
+  } catch {
+    return true;
+  }
+}
 
 export function App() {
+  const [initial] = useState(readUrl);
   const [runs, setRuns] = useState<RunResponse[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [dag, setDag] = useState<DagResponse | null>(null);
-  const [selectedSpan, setSelectedSpan] = useState<SpanResponse | null>(null);
-  const [isDevMode, setIsDevMode] = useState<boolean>(true);
-  const [isLoadingRuns, setIsLoadingRuns] = useState<boolean>(true);
-  const [isLoadingDag, setIsLoadingDag] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [runId, setRunId] = useState(initial.runId);
+  const [versionId, setVersionId] = useState(initial.versionId);
+  const [stepId, setStepId] = useState(initial.stepId);
+  const [view, setView] = useState<View>(initial.view);
+  const [pane, setPane] = useState<Pane>(initial.stepId ? 'step' : initial.runId ? 'run' : 'runs');
+  const [isDevMode, setIsDevMode] = useState(readMode);
 
-  // Fetch all runs
-  const fetchRuns = useCallback(async () => {
+  const [dag, setDag] = useState<DagResponse | null>(null);
+  const [isLoadingRuns, setIsLoadingRuns] = useState(true);
+  const [isChecking, setIsChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+
+  const loadRuns = useCallback(async () => {
     try {
-      setIsLoadingRuns(true);
-      setError(null);
-      const res = await axios.get<RunResponse[]>('/api/v1/runs');
-      setRuns(res.data);
-      if (res.data.length > 0 && !selectedRunId) {
-        // Default to first run or first failed run
-        const preferred = res.data.find(r => r.status === 'failed') || res.data[0];
-        setSelectedRunId(preferred.id);
-      }
-    } catch (err: any) {
-      console.error('Failed to load runs:', err);
-      setError('Could not connect to Fathom backend. Please ensure the server is running on port 8000.');
+      const list = await getRuns();
+      setRuns(list);
+      setRunId((current) => current ?? (list.find((r) => r.status === 'failed') ?? list[0])?.id ?? null);
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
     } finally {
       setIsLoadingRuns(false);
     }
-  }, [selectedRunId]);
+  }, []);
 
-  // Fetch DAG for selected run
-  const fetchDag = useCallback(async (runId: string) => {
+  const loadDag = useCallback(async (id: string) => {
+    const request = ++latestRequest.current;
     try {
-      setIsLoadingDag(true);
-      setError(null);
-      const res = await axios.get<DagResponse>(`/api/v1/runs/${runId}/dag`);
-      setDag(res.data);
-
-      // Keep currently selected span in sync if it still exists
-      setSelectedSpan(prev => {
-        if (!prev) return null;
-        return res.data.spans.find(s => s.id === prev.id) || null;
-      });
-    } catch (err: any) {
-      console.error('Failed to load DAG:', err);
-      setError(`Failed to load graph for run ${runId}`);
-    } finally {
-      setIsLoadingDag(false);
+      const next = await getDag(id);
+      // Ignore answers that arrive after another run was opened.
+      if (request === latestRequest.current) setDag(next);
+      return true;
+    } catch (e) {
+      if (request === latestRequest.current) setError(errorText(e));
+      return false;
     }
   }, []);
 
   useEffect(() => {
-    fetchRuns();
-  }, [fetchRuns]);
+    loadRuns();
+  }, [loadRuns]);
 
   useEffect(() => {
-    if (selectedRunId) {
-      fetchDag(selectedRunId);
-    }
-  }, [selectedRunId, fetchDag]);
+    if (runId) loadDag(runId);
+  }, [runId, loadDag]);
 
-  const handleRewindSuccess = () => {
-    fetchRuns();
-    if (selectedRunId) {
-      fetchDag(selectedRunId);
+  const refresh = async () => {
+    setError(null);
+    await Promise.all([loadRuns(), runId ? loadDag(runId) : true]);
+  };
+
+  const openDag = dag && dag.run.id === runId ? dag : null;
+  const versions = useMemo(() => (openDag ? buildVersions(openDag) : []), [openDag]);
+  const version = versions.find((v) => v.id === versionId) ?? versions[0] ?? null;
+  // With nothing chosen, show the step to look at first.
+  const step =
+    version?.steps.find((s) => s.span.id === stepId) ?? version?.origin ?? version?.steps[0] ?? null;
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (runId) params.set('run', runId);
+    if (versionId !== 'original') params.set('version', versionId);
+    if (stepId) params.set('step', stepId);
+    if (view !== 'timeline') params.set('view', view);
+    const query = params.toString();
+    window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
+  }, [runId, versionId, stepId, view]);
+
+  const selectRun = (id: string) => {
+    setPane('run');
+    if (id === runId) return;
+    setRunId(id);
+    setVersionId('original');
+    setStepId(null);
+    setNotice(null);
+    setError(null);
+  };
+
+  const selectStep = useCallback((id: string) => {
+    setStepId(id);
+    setPane('step');
+  }, []);
+
+  const selectVersion = (id: string) => {
+    setVersionId(id);
+    setStepId(null);
+    setNotice(null);
+  };
+
+  const changeMode = (next: boolean) => {
+    setIsDevMode(next);
+    try {
+      localStorage.setItem(MODE_KEY, next ? 'developer' : 'plain');
+    } catch {
+      // Private windows can refuse storage; the choice then lasts for this visit.
     }
   };
 
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 font-sans text-slate-100">
-      {/* Sidebar: Run List */}
-      <RunList
-        runs={runs}
-        selectedRunId={selectedRunId}
-        onSelectRun={(id) => {
-          setSelectedRunId(id);
-          setSelectedSpan(null);
-        }}
-        isLoading={isLoadingRuns}
-      />
+  const checkSteps = async () => {
+    if (!runId) return;
+    setIsChecking(true);
+    setError(null);
+    try {
+      await checkRun(runId);
+      await loadDag(runId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setIsChecking(false);
+    }
+  };
 
-      {/* Main Graph Viewport */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Top Navbar */}
-        <header className="h-14 border-b border-slate-800 bg-slate-900/80 px-6 flex items-center justify-between backdrop-blur-md z-20">
-          <div className="flex items-center gap-3">
-            {dag ? (
+  const showRewind = async (result: RewindResponse) => {
+    if (!runId) return;
+    await Promise.all([loadDag(runId), loadRuns()]);
+    setVersionId(result.rewind_group_id);
+    setStepId(result.rewound_span_id);
+    const held = result.downstream_pending_confirmation.length;
+    setNotice(
+      `New version made. The original is unchanged.${
+        held ? ` ${held === 1 ? '1 later step is' : `${held} later steps are`} on hold because running it could change something outside the agent.` : ''
+      }`,
+    );
+  };
+
+  const finding = version && describeVersion(version, (span) => stepName(span.name, isDevMode));
+  // On a phone, an empty list would hide the message that says why it is empty.
+  const shownPane = !isLoadingRuns && runs.length === 0 ? 'run' : pane;
+  const canCheck = version?.steps.some((s) => s.tone === 'unchecked') ?? false;
+  const byId = useMemo(() => new Map(openDag?.spans.map((s) => [s.id, s])), [openDag]);
+
+  return (
+    <div className="flex h-full overflow-hidden">
+      <nav
+        aria-label="Runs"
+        className={`w-full shrink-0 split:block split:w-72 ${shownPane === 'runs' ? '' : 'hidden'}`}
+      >
+        <RunList runs={runs} selectedRunId={runId} onSelectRun={selectRun} isLoading={isLoadingRuns} hasError={error !== null} />
+      </nav>
+
+      <main
+        className={`min-w-0 flex-1 flex-col overflow-y-auto wide:flex ${
+          shownPane === 'run' ? 'flex' : shownPane === 'runs' ? 'hidden split:flex' : 'hidden'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5 split:px-8 split:pt-6">
+          <button type="button" onClick={() => setPane('runs')} className="link split:hidden">
+            All runs
+          </button>
+          <p className="hidden min-w-0 flex-1 truncate split:block">{openDag?.run.name}</p>
+          <div className="flex items-center gap-4">
+            <button type="button" onClick={refresh} className="link">
+              Refresh
+            </button>
+            <ModeToggle isDevMode={isDevMode} onToggle={changeMode} />
+          </div>
+        </div>
+
+        {error && (
+          <div role="alert" className="mx-5 mt-5 flex flex-wrap items-center justify-between gap-3 bg-flare-light p-4 split:mx-8">
+            <p>{error}</p>
+            <button type="button" onClick={refresh} className="btn">
+              Try again
+            </button>
+          </div>
+        )}
+
+        {version && finding ? (
+          <div className="flex flex-1 flex-col px-5 pb-12 pt-6 split:px-8 split:pt-8">
+            <p className="mb-2 split:hidden">{openDag!.run.name}</p>
+            <h2 className="max-w-[40ch] break-words text-headline font-bold [text-wrap:balance]">
+              {finding.headline}
+            </h2>
+            {finding.detail && <p className="mt-2 max-w-[65ch]">{finding.detail}</p>}
+            {version.origin && version.steps.length > 8 && view === 'timeline' && (
+              <button
+                type="button"
+                className="link mt-3 self-start"
+                onClick={() => {
+                  setStepId(version.origin!.span.id);
+                  document.getElementById(`step-${version.origin!.number}`)?.scrollIntoView({ block: 'center' });
+                }}
+              >
+                Show step {version.origin.number}
+              </button>
+            )}
+            {canCheck && (
+              <button type="button" onClick={checkSteps} disabled={isChecking} className="btn btn-main mt-4 self-start">
+                {isChecking ? 'Checking steps' : 'Check steps'}
+              </button>
+            )}
+            <div role="status">{notice && <p className="mt-4 bg-water-light p-3">{notice}</p>}</div>
+
+            {version.steps.length > 0 && (
               <>
-                <h2 className="font-bold text-slate-100 text-sm">{dag.run.name}</h2>
-                <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded ${
-                  dag.run.status === 'completed' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' :
-                  dag.run.status === 'failed' ? 'bg-red-950 text-red-400 border border-red-800' :
-                  'bg-blue-950 text-blue-400 border border-blue-800'
-                }`}>
-                  {dag.run.status}
-                </span>
-                {dag.run.has_rewinds && (
-                  <span className="flex items-center gap-1 text-[10px] text-purple-400 bg-purple-950/80 px-2 py-0.5 rounded border border-purple-800">
-                    <RotateCcw className="w-3 h-3" />
-                    Rewound Branch Active
-                  </span>
+                <div className="mb-6 mt-7 flex flex-wrap items-center gap-3">
+                  <Segmented
+                    label="View"
+                    value={view}
+                    options={[
+                      { value: 'timeline', label: 'Timeline' },
+                      { value: 'graph', label: 'Graph' },
+                    ]}
+                    onChange={setView}
+                  />
+                  {versions.length > 1 && (
+                    <Segmented
+                      label="Version"
+                      value={version.id}
+                      options={versions.map((v) => ({ value: v.id, label: v.label }))}
+                      onChange={selectVersion}
+                    />
+                  )}
+                </div>
+                {view === 'graph' ? (
+                  <div className="min-h-[420px] flex-1">
+                    <Suspense fallback={<p>Loading graph</p>}>
+                      <DagCanvas
+                        version={version}
+                        selectedId={step?.span.id ?? null}
+                        isDevMode={isDevMode}
+                        onSelect={selectStep}
+                      />
+                    </Suspense>
+                  </div>
+                ) : (
+                  <DepthChart
+                    version={version}
+                    selectedId={step?.span.id ?? null}
+                    isDevMode={isDevMode}
+                    onSelect={selectStep}
+                  />
                 )}
               </>
-            ) : (
-              <span className="text-xs text-slate-400">Select a run from the sidebar</span>
             )}
           </div>
-
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => {
-                if (selectedRunId) fetchDag(selectedRunId);
-                fetchRuns();
-              }}
-              title="Refresh Graph"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-            <ModeToggle isDevMode={isDevMode} onToggle={setIsDevMode} />
-          </div>
-        </header>
-
-        {/* Graph Canvas Area */}
-        <div className="flex-1 relative overflow-hidden">
-          {error ? (
-            <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 z-30 p-6">
-              <div className="max-w-md p-6 rounded-2xl bg-red-950/40 border border-red-800/80 text-center space-y-3">
-                <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
-                <h3 className="font-bold text-sm text-red-200">Connection Error</h3>
-                <p className="text-xs text-red-300 leading-relaxed">{error}</p>
-                <button
-                  onClick={fetchRuns}
-                  className="px-4 py-2 bg-red-800/60 hover:bg-red-700/60 text-white rounded-lg text-xs font-semibold"
-                >
-                  Retry Connection
-                </button>
-              </div>
+        ) : (
+          !error && (
+            <div className="px-5 pt-8 split:px-8">
+              {isLoadingRuns || runId ? (
+                <p>Loading run</p>
+              ) : (
+                <>
+                  <h2 className="text-headline font-bold">No runs yet</h2>
+                  <p className="mt-2 max-w-[65ch]">
+                    Runs show up here when an agent traced with Fathom finishes a step. To look around first, load the
+                    three example runs from the backend folder:
+                  </p>
+                  <pre className="mt-4 inline-block bg-water-light px-4 py-3 font-code text-[0.8125rem]">
+                    python seed_mock_data.py
+                  </pre>
+                </>
+              )}
             </div>
-          ) : isLoadingDag ? (
-            <div className="flex items-center justify-center h-full text-xs text-slate-400">
-              Loading causal graph...
-            </div>
-          ) : dag ? (
-            <DagCanvas
-              dag={dag}
-              selectedSpanId={selectedSpan ? selectedSpan.id : null}
-              onSelectSpan={setSelectedSpan}
-            />
-          ) : (
-            <div className="flex items-center justify-center h-full text-xs text-slate-500">
-              No trace run selected. Choose a run from the left panel.
-            </div>
-          )}
-        </div>
-      </div>
+          )
+        )}
+      </main>
 
-      {/* Right Drawer: Node Inspector */}
-      {selectedSpan && selectedRunId && (
-        <NodeInspector
-          span={selectedSpan}
-          runId={selectedRunId}
-          isDevMode={isDevMode}
-          onClose={() => setSelectedSpan(null)}
-          onRewindSuccess={handleRewindSuccess}
-        />
+      {step && version && openDag && (
+        <aside
+          aria-label="Step details"
+          className={`min-w-0 flex-1 overflow-y-auto border-rule wide:block wide:w-[26.5rem] wide:flex-none wide:border-l ${
+            pane === 'step' ? '' : 'hidden'
+          }`}
+        >
+          <NodeInspector
+            key={step.span.id}
+            step={step}
+            stepCount={version.steps.length}
+            run={openDag.run}
+            previous={step.span.origin_span_id ? byId.get(step.span.origin_span_id) ?? null : null}
+            isDevMode={isDevMode}
+            onBack={() => setPane('run')}
+            onRewound={showRewind}
+          />
+        </aside>
       )}
     </div>
   );
 }
+
 export default App;
