@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
@@ -196,3 +197,52 @@ class Evaluation(Base):
         UniqueConstraint("span_id", "phase", name="uq_eval_span_phase"),
     )
 
+
+
+class RootCause(Base):
+    """What replays showed about why a run failed. At most one per run; the newest wins."""
+
+    __tablename__ = "root_causes"
+
+    run_id = Column(UUID(as_uuid=True), ForeignKey("trace_runs.id", ondelete="CASCADE"), primary_key=True)
+    span_id = Column(UUID(as_uuid=True), nullable=True)  # empty: no single step decides the outcome
+    details = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ReplayJob(Base):
+    """A replay someone asked for in the UI. The agent's own process picks it up and runs it."""
+
+    __tablename__ = "replay_jobs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    run_id = Column(UUID(as_uuid=True), ForeignKey("trace_runs.id", ondelete="CASCADE"), nullable=False)
+    span_id = Column(UUID(as_uuid=True), nullable=False)
+    input = Column(JSONB, nullable=False)
+    status = Column(String(20), nullable=False, default="queued")  # queued | running | done | failed
+    message = Column(Text, nullable=True)
+    rewind_group_id = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    __table_args__ = (Index("idx_replay_jobs_open", "run_id", postgresql_where=text("status = 'queued'")),)
+
+
+class ReplayWorker(Base):
+    """When an agent process last said that it can replay a run."""
+
+    __tablename__ = "replay_workers"
+
+    run_id = Column(UUID(as_uuid=True), primary_key=True)
+    seen_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class CheckJob(Base):
+    """How far the background checks of a run have come."""
+
+    __tablename__ = "check_jobs"
+
+    run_id = Column(UUID(as_uuid=True), ForeignKey("trace_runs.id", ondelete="CASCADE"), primary_key=True)
+    total = Column(Integer, nullable=False)
+    checked = Column(Integer, nullable=False, default=0)
+    failed = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

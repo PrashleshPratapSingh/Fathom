@@ -11,13 +11,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
 from app.database import get_db
-from app.enums import EvaluationVerdict
-from app.models import Evaluation, SpanLink, TraceRun, TraceSpan
+from app.enums import EvaluationVerdict, SpanStatus
+from app.models import Evaluation, RootCause, SpanLink, TraceRun, TraceSpan
+from app.routers.rewind import is_connected
 from app.schemas import (
+    CauseCreate,
     DagResponse,
     EvaluationResponse,
     RootCauseAttribution,
@@ -50,100 +53,96 @@ def _eval_to_response(evaluation: Evaluation) -> EvaluationResponse:
     )
 
 
-def _compute_root_cause_attribution(
-    spans: list[TraceSpan],
-    span_responses: list[SpanResponse],
-    links: list[SpanLink],
-) -> RootCauseAttribution | None:
-    """Implement F-01 Root-Cause Attribution algorithm (Section 17.2).
-
-    1. Uses effective verdict for every span.
-    2. Identifies all non-pass spans (warning / failure).
-    3. Walks up ancestors (via parent_span_id and span_links) to find the earliest non-pass ancestor.
-    4. Labels originating vs propagated errors and returns the primary root cause.
-    """
-    span_by_id = {s.id: s for s in spans}
-    resp_by_id = {r.id: r for r in span_responses}
-
-    # Map each span to all its upstream predecessors (parent + incoming data links)
-    predecessors: dict[UUID, list[UUID]] = {s.id: [] for s in spans}
-    for s in spans:
-        if s.parent_span_id and s.parent_span_id in span_by_id:
-            predecessors[s.id].append(s.parent_span_id)
-
-    for link in links:
-        if link.to_span_id in predecessors and link.from_span_id in span_by_id:
-            predecessors[link.to_span_id].append(link.from_span_id)
-
-    non_pass_spans = [
-        r for r in span_responses
-        if r.effective_verdict in (EvaluationVerdict.WARNING, EvaluationVerdict.FAILURE)
-    ]
-
-    if not non_pass_spans:
-        return None
-
-    # Sort non-pass spans by creation time (earliest first)
-    non_pass_spans.sort(key=lambda x: x.created_at)
-
-    # For each non-pass span, find if any of its ancestors are also non-pass
-    originating_candidates: list[SpanResponse] = []
-
-    for item in non_pass_spans:
-        # Check all ancestors
-        has_non_pass_ancestor = False
-        visited = set()
-        queue = list(predecessors.get(item.id, []))
-
-        while queue:
-            ancestor_id = queue.pop(0)
-            if ancestor_id in visited:
-                continue
-            visited.add(ancestor_id)
-
-            ancestor_resp = resp_by_id.get(ancestor_id)
-            if ancestor_resp and ancestor_resp.effective_verdict in (
-                EvaluationVerdict.WARNING,
-                EvaluationVerdict.FAILURE,
-            ):
-                has_non_pass_ancestor = True
-                break
-
-            for p in predecessors.get(ancestor_id, []):
-                if p not in visited:
-                    queue.append(p)
-
-        if not has_non_pass_ancestor:
-            item.is_root_cause = True
-            item.root_cause_type = "originating"
-            originating_candidates.append(item)
-        else:
-            item.is_root_cause = False
-            item.root_cause_type = "propagated"
-
-    # The primary root cause is the earliest originating span
-    primary_origin = originating_candidates[0] if originating_candidates else non_pass_spans[0]
-    primary_origin.is_root_cause = True
-
-    # Build path from primary origin to final failing leaf
-    path = [primary_origin.id]
-    curr = primary_origin.id
-    for item in non_pass_spans:
-        if item.id != curr and curr in predecessors.get(item.id, []):
-            path.append(item.id)
-            curr = item.id
-
-    explanation = (
-        f"Step '{primary_origin.name}' first introduced an issue with verdict "
-        f"'{primary_origin.effective_verdict.value if primary_origin.effective_verdict else 'failure'}'. "
-        f"Subsequent failures likely propagated downstream from this step."
+def _is_flagged(span: SpanResponse) -> bool:
+    return span.status == SpanStatus.FAILED or span.effective_verdict in (
+        EvaluationVerdict.FAILURE,
+        EvaluationVerdict.WARNING,
     )
 
+
+def _cause_from_replays(cause: RootCause, spans: list[SpanResponse]) -> RootCauseAttribution:
+    """Show what replays found, and mark the flagged steps that came after the cause."""
+    origin = next((span for span in spans if span.id == cause.span_id), None)
+    path = []
+    if origin:
+        origin.is_root_cause, origin.root_cause_type = True, "originating"
+        start = origin.started_at or origin.created_at
+        later = [
+            span
+            for span in spans
+            if span is not origin
+            and not span.rewind_group_id
+            and _is_flagged(span)
+            and (span.started_at or span.created_at) >= start
+        ]
+        later.sort(key=lambda span: span.started_at or span.created_at)
+        for span in later:
+            span.root_cause_type = "propagated"
+        path = [origin.id, *(span.id for span in later)]
+    return RootCauseAttribution(method="replay", span_id=cause.span_id, path=path, **cause.details)
+
+
+def _suspect_first_flag(
+    spans: list[SpanResponse],
+    links: list[SpanLink],
+) -> RootCauseAttribution | None:
+    """Point at the first step that went wrong, judging only by what was recorded.
+
+    This is a starting point, not a proof: it cannot tell a step that caused the
+    failure from one that merely failed first, so it reports no confidence.
+
+    A call that contains a failing call failed because of it, and a step that was
+    fed by a failing step inherited its problem. Neither can be the origin.
+    """
+
+    def severity(span: SpanResponse) -> int:
+        if span.status == SpanStatus.FAILED or span.effective_verdict == EvaluationVerdict.FAILURE:
+            return 2
+        return 1 if span.effective_verdict == EvaluationVerdict.WARNING else 0
+
+    flagged = {span.id: span for span in spans if severity(span)}
+    if not flagged:
+        return None
+
+    parents = {span.id: span.parent_span_id for span in spans}
+    feeds: dict[UUID, list[UUID]] = {}
+    for link in links:
+        feeds.setdefault(link.from_span_id, []).append(link.to_span_id)
+
+    explained: set[UUID] = set()  # flagged only because of another flagged step
+    for span_id in flagged:
+        seen = {span_id}
+        ancestor = parents.get(span_id)
+        while ancestor and ancestor not in seen:
+            seen.add(ancestor)
+            ancestor = parents.get(ancestor)
+        waiting = list(feeds.get(span_id, []))
+        while waiting:
+            fed = waiting.pop()
+            if fed not in seen:
+                seen.add(fed)
+                waiting.extend(feeds.get(fed, []))
+        explained |= seen - {span_id}
+
+    candidates = [span for span in flagged.values() if span.id not in explained] or list(flagged.values())
+    origin = min(candidates, key=lambda span: (-severity(span), span.started_at or span.created_at))
+
+    for span in flagged.values():
+        span.root_cause_type = "propagated"
+    origin.root_cause_type = "originating"
+    origin.is_root_cause = True
+
+    later = sorted(
+        (span for span in flagged.values() if span.id != origin.id),
+        key=lambda span: span.started_at or span.created_at,
+    )
     return RootCauseAttribution(
-        span_id=primary_origin.id,
-        confidence=0.92 if primary_origin.effective_verdict == EvaluationVerdict.FAILURE else 0.78,
-        path=path,
-        explanation=explanation,
+        span_id=origin.id,
+        path=[origin.id, *(span.id for span in later)],
+        explanation=(
+            f"'{origin.name}' is the first step that went wrong. "
+            "This is a guess from the recording; it has not been tested by re-running the step."
+        ),
     )
 
 
@@ -168,7 +167,7 @@ async def list_runs(
     """
     span_count_subq = (
         select(func.count(TraceSpan.id))
-        .where(TraceSpan.run_id == TraceRun.id)
+        .where(TraceSpan.run_id == TraceRun.id, TraceSpan.rewind_group_id.is_(None))
         .scalar_subquery()
     )
 
@@ -204,6 +203,34 @@ async def list_runs(
 
 
 # ──────────────────────────────────────────
+# POST /api/v1/runs/{run_id}/cause — What replays showed
+# ──────────────────────────────────────────
+
+
+@router.post(
+    "/{run_id}/cause",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Store the cause that replays found for a failed run",
+)
+async def store_cause(run_id: UUID, payload: CauseCreate, db: AsyncSession = Depends(get_db)):
+    """Keep the outcome of the SDK's `find_cause`. A newer one replaces it."""
+    run = await db.get(TraceRun, run_id)
+    if not run:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Run {run_id} not found")
+    run.status = "failed"  # whoever searched for a cause judged the outcome bad
+    if payload.span_id:
+        span = await db.get(TraceSpan, payload.span_id)
+        if not span or span.run_id != run_id:
+            raise HTTPException(422, f"Step {payload.span_id} does not belong to run {run_id}")
+    values = {"span_id": payload.span_id, "details": payload.model_dump(mode="json", exclude={"span_id"})}
+    await db.execute(
+        pg_insert(RootCause)
+        .values(run_id=run_id, **values)
+        .on_conflict_do_update(index_elements=["run_id"], set_=values)
+    )
+
+
+# ──────────────────────────────────────────
 # GET /api/v1/runs/{run_id}/dag — Full causal DAG
 # ──────────────────────────────────────────
 
@@ -228,7 +255,7 @@ async def get_run_dag(
     # 1. Fetch Run + Span Count
     span_count_subq = (
         select(func.count(TraceSpan.id))
-        .where(TraceSpan.run_id == TraceRun.id)
+        .where(TraceSpan.run_id == TraceRun.id, TraceSpan.rewind_group_id.is_(None))
         .scalar_subquery()
     )
 
@@ -305,10 +332,15 @@ async def get_run_dag(
         if span.parent_span_id is None or span.parent_span_id not in span_ids_set
     ]
 
-    # 6. Compute Root-Cause Attribution (F-01)
-    root_cause = _compute_root_cause_attribution(spans, span_responses, links)
+    # 6. Root cause (F-01): what replays showed, or else a first guess from the recording
+    found = await db.get(RootCause, run_id)
+    if found:
+        root_cause = _cause_from_replays(found, span_responses)
+    else:
+        root_cause = _suspect_first_flag([s for s in span_responses if not s.rewind_group_id], links)
 
     return DagResponse(
+        can_replay=await is_connected(run.id, db),
         run=RunResponse(
             id=run.id,
             name=run.name,

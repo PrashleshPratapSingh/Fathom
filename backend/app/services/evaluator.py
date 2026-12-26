@@ -1,52 +1,33 @@
-"""3-Phase Evaluation Orchestrator.
+"""Checks recorded steps: deterministic tool checks first, then the judge.
 
-Orchestrates execution of:
-  - Phase 1: Tool Schema Checker (tool_checker.py)
-  - Phase 2: Semantic Drift Detector (drift_analyzer.py)
-  - Phase 3: Judge LLM (judge_llm.py)
-
-Persists results into `evaluations` table with UPSERT on (span_id, phase)
-and updates `trace_spans.embedding` with 384-dim dense vectors.
-
-Owner: Abhishek
+There is no text-similarity check. We measured one (MiniLM embeddings of input and output): it
+flagged 13 of 20 correct answers and could not tell right from wrong ones (AUC 0.46).
 """
 
+import asyncio
 import logging
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Evaluation, TraceRun, TraceSpan
+from app.database import async_session_factory
+from app.models import CheckJob, Evaluation, TraceSpan
 from app.schemas import EvaluationCreate
-from app.services.drift_analyzer import analyze_semantic_drift
 from app.services.judge_llm import evaluate_with_llm
 from app.services.tool_checker import validate_tool_span
 
 logger = logging.getLogger("fathom.evaluator")
 
+_AT_ONCE = 4  # steps checked at the same time, so that a judge with rate limits keeps up
+_running: set[asyncio.Task] = set()  # asyncio itself only keeps weak references
+
 
 async def evaluate_span(span: TraceSpan, db: AsyncSession) -> list[Evaluation]:
-    """Execute all applicable evaluation phases for a single span.
-
-    Phases executed in order:
-      1. Tool Schema Checker (for tool_call spans)
-      2. Semantic Drift Detector (for llm_call, processing spans; writes embedding)
-      3. Judge LLM (for all spans; incorporates phase 1 & 2 outputs)
-
-    Args:
-        span: TraceSpan ORM instance to evaluate.
-        db: Active SQLAlchemy AsyncSession.
-
-    Returns:
-        List of created/updated Evaluation ORM instances.
-    """
-    logger.info("Evaluating span %s (%s, kind=%s)", span.id, span.name, span.kind)
+    """Check one step, store the results and return them."""
     eval_creates: list[EvaluationCreate] = []
-
-    # ─── Phase 1: Tool Check ───
-    phase1_eval: EvaluationCreate | None = validate_tool_span(
+    tool_check = validate_tool_span(
         span_id=span.id,
         kind=span.kind,
         status=span.status,
@@ -56,40 +37,20 @@ async def evaluate_span(span: TraceSpan, db: AsyncSession) -> list[Evaluation]:
         latency_ms=span.latency_ms,
         metadata=span.metadata_ or {},
     )
-    if phase1_eval is not None:
-        eval_creates.append(phase1_eval)
-
-    # ─── Phase 2: Semantic Drift ───
-    phase2_eval, embedding = analyze_semantic_drift(
-        span_id=span.id,
-        kind=span.kind,
-        input_data=span.input_data or {},
-        output_data=span.output_data or {},
-    )
-    if phase2_eval is not None:
-        eval_creates.append(phase2_eval)
-
-    # Update trace_spans.embedding if an embedding was generated
-    if embedding is not None:
-        await db.execute(
-            update(TraceSpan)
-            .where(TraceSpan.id == span.id)
-            .values(embedding=embedding)
+    if tool_check is not None:
+        eval_creates.append(tool_check)
+    eval_creates.append(
+        await evaluate_with_llm(
+            span_id=span.id,
+            name=span.name,
+            kind=span.kind,
+            input_data=span.input_data or {},
+            output_data=span.output_data or {},
+            error_message=span.error_message,
+            latency_ms=span.latency_ms,
+            phase1_eval=tool_check,
         )
-
-    # ─── Phase 3: Judge LLM ───
-    phase3_eval = await evaluate_with_llm(
-        span_id=span.id,
-        name=span.name,
-        kind=span.kind,
-        input_data=span.input_data or {},
-        output_data=span.output_data or {},
-        error_message=span.error_message,
-        latency_ms=span.latency_ms,
-        phase1_eval=phase1_eval,
-        phase2_eval=phase2_eval,
     )
-    eval_creates.append(phase3_eval)
 
     # ─── Persist evaluations with UPSERT on (span_id, phase) ───
     saved_evaluations: list[Evaluation] = []
@@ -135,24 +96,32 @@ async def evaluate_span(span: TraceSpan, db: AsyncSession) -> list[Evaluation]:
     return saved_evaluations
 
 
-async def evaluate_run_spans(run_id: UUID, db: AsyncSession) -> list[Evaluation]:
-    """Evaluate all spans belonging to a trace run.
+def check_in_background(run_id: UUID, span_ids: list[UUID]):
+    """Check steps without making anyone wait. Progress is kept in the run's `CheckJob`."""
+    task = asyncio.create_task(_check(run_id, span_ids))
+    _running.add(task)
+    task.add_done_callback(_running.discard)
 
-    Args:
-        run_id: UUID of the trace run.
-        db: Active SQLAlchemy AsyncSession.
 
-    Returns:
-        List of all Evaluation ORM instances created/updated.
-    """
-    result = await db.execute(
-        select(TraceSpan).where(TraceSpan.run_id == run_id).order_by(TraceSpan.created_at)
-    )
-    spans = result.scalars().all()
+async def _check(run_id: UUID, span_ids: list[UUID]):
+    slots = asyncio.Semaphore(_AT_ONCE)
 
-    all_evals: list[Evaluation] = []
-    for span in spans:
-        evals = await evaluate_span(span, db)
-        all_evals.extend(evals)
+    async def one(span_id: UUID):
+        async with slots:
+            failed = 0
+            try:
+                async with async_session_factory() as db:  # stored step by step, so results show up early
+                    await evaluate_span(await db.get(TraceSpan, span_id), db)
+                    await db.commit()
+            except Exception:
+                logger.exception("Could not check step %s", span_id)
+                failed = 1
+            async with async_session_factory() as db:
+                await db.execute(
+                    update(CheckJob)
+                    .where(CheckJob.run_id == run_id)
+                    .values(checked=CheckJob.checked + 1, failed=CheckJob.failed + failed, updated_at=func.now())
+                )
+                await db.commit()
 
-    return all_evals
+    await asyncio.gather(*map(one, span_ids))

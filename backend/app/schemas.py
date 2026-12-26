@@ -6,6 +6,7 @@ See ARCHITECTURE.md Section 6 for the full contract.
 """
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -25,10 +26,20 @@ from app.enums import (
 
 
 class RunCreate(BaseModel):
-    """Create a new trace run."""
+    """Create a new trace run.
 
+    The SDK chooses the `id`, so spans can be recorded before the backend answers.
+    """
+
+    id: UUID | None = None
     name: str = Field(..., max_length=255, examples=["Search-Summarize-Act Pipeline"])
     metadata: dict = Field(default_factory=dict)
+
+
+class RunFinish(BaseModel):
+    """Close a run once all its spans were sent."""
+
+    status: Literal["completed", "failed"] = "completed"
 
 
 class SpanCreate(BaseModel):
@@ -56,6 +67,10 @@ class SpanCreate(BaseModel):
     side_effects: str = Field(default="unknown", max_length=10)
     llm_request: dict | None = None
     cost_usd: float | None = None
+    rewind_group_id: UUID | None = None  # set on the steps of a replay
+    origin_span_id: UUID | None = None  # the recorded step it took the place of
+
+    model_config = {"protected_namespaces": ()}  # allow the field name `model_name`
 
 
 class SpanBatchCreate(BaseModel):
@@ -83,14 +98,39 @@ class EvaluationCreate(BaseModel):
 
 
 class RewindRequest(BaseModel):
-    """Request to rewind a span and re-execute downstream.
-
-    Used by Rushikesh's rewind engine.
-    """
+    """Ask for a replay from one step on, with other inputs."""
 
     span_id: UUID
     mutated_input: dict
-    re_execute: bool = True
+
+
+class ReplayClaim(BaseModel):
+    """An agent process offers to replay these runs."""
+
+    run_ids: list[UUID] = Field(..., max_length=1000)
+
+
+class ReplayFinish(BaseModel):
+    """How a claimed replay ended."""
+
+    status: Literal["done", "failed"]
+    message: str | None = None
+    rewind_group_id: UUID | None = None
+
+
+class CauseCreate(BaseModel):
+    """The outcome of the SDK's `find_cause`."""
+
+    span_id: UUID | None  # empty: no single step decides the outcome
+    proven: bool
+    confidence: float = Field(..., ge=0, le=1)
+    p_value: float | None = Field(default=None, ge=0, le=1)
+    fail_rate_redone: float | None = Field(default=None, ge=0, le=1)
+    fail_rate_kept: float | None = Field(default=None, ge=0, le=1)
+    replays: int = Field(..., ge=0)
+    blocked_by: str | None = None  # a step that writes, where replays had to stop
+    explanation: str
+    belief: dict[UUID, float] = Field(default_factory=dict)
 
 
 # ──────────────────────────────────────────
@@ -149,7 +189,7 @@ class SpanResponse(BaseModel):
     is_root_cause: bool = False
     root_cause_type: str | None = None  # "originating" | "propagated"
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "protected_namespaces": ()}
 
 
 class RunResponse(BaseModel):
@@ -183,10 +223,23 @@ class SpanLinkResponse(BaseModel):
 
 
 class RootCauseAttribution(BaseModel):
-    """Root-cause attribution payload (Section 17.2, F-01)."""
+    """Which step is suspected or proven to have caused the failure.
 
-    span_id: UUID
-    confidence: float = 0.85
+    `first_flag` only points at the first step that was flagged, so the numbers stay empty.
+    `replay` comes from running the agent again; an empty `span_id` then means that no
+    single step decides the outcome.
+    """
+
+    span_id: UUID | None
+    method: Literal["first_flag", "replay"] = "first_flag"
+    proven: bool = False
+    confidence: float | None = None
+    p_value: float | None = None
+    fail_rate_redone: float | None = None
+    fail_rate_kept: float | None = None
+    replays: int = 0
+    blocked_by: str | None = None
+    belief: dict[UUID, float] = Field(default_factory=dict)
     path: list[UUID] = Field(default_factory=list)
     explanation: str
 
@@ -203,19 +256,36 @@ class DagResponse(BaseModel):
     root_span_ids: list[UUID]
     links: list[SpanLinkResponse] = Field(default_factory=list)
     root_cause: RootCauseAttribution | None = None
+    can_replay: bool = False  # an agent process is connected that can run it again
 
 
-class RewindResponse(BaseModel):
-    """Result of a rewind operation (Section 16.1)."""
+class ReplayState(BaseModel):
+    """Where a requested replay stands."""
 
-    success: bool
-    rewind_group_id: UUID
-    rewound_span_id: UUID
-    downstream_re_executed: list[UUID] = Field(default_factory=list)
-    downstream_pending_confirmation: list[UUID] = Field(default_factory=list)
-    downstream_skipped: list[UUID] = Field(default_factory=list)
-    estimated_tokens: int = 0
-    status: str = "completed"
-    new_run_id: UUID | None = None
-    message: str
+    id: UUID
+    status: Literal["queued", "running", "done", "failed"]
+    message: str | None = None
+    rewind_group_id: UUID | None = None
+    rewound_span_id: UUID | None = None
 
+
+class ReplayWork(BaseModel):
+    """One replay for the agent process to run."""
+
+    id: UUID
+    run_id: UUID
+    span_id: UUID
+    input: dict
+
+
+class ClaimedReplay(BaseModel):
+    job: ReplayWork | None
+
+
+class CheckProgress(BaseModel):
+    """How far the background checks of a run have come."""
+
+    running: bool
+    checked: int
+    total: int
+    failed: int

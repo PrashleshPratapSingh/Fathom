@@ -64,7 +64,7 @@ async def test_get_run_dag_structure_and_root_cause():
         assert "span_id" in dag["root_cause"]
         assert "explanation" in dag["root_cause"]
         assert "confidence" in dag["root_cause"]
-        assert dag["root_cause"]["confidence"] > 0
+        assert dag["root_cause"]["confidence"] is None  # nothing was re-run, so nothing is proven
 
 
 @pytest.mark.asyncio

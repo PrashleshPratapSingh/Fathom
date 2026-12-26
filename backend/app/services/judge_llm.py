@@ -1,7 +1,7 @@
 """Phase 3 — Judge LLM.
 
 Evaluates ALL spans:
-- Sends span input, output, error message, and Phase 1 & Phase 2 results to Judge LLM
+- Sends span input, output, error message, and the tool check to Judge LLM
 - Prompt asks: "Is this step's output correct? Explain any problems in plain English."
 - Produces a simple, clear, non-technical explanation saved in the `summary` field
 - Produces structured details with judge model, token counts, and reasoning
@@ -37,7 +37,8 @@ JUDGE_PROMPT_TEMPLATE = (
     "}"
 )
 
-EVALUATOR_VERSION = "1.0.0"
+EVALUATOR_VERSION = "1.1.0"
+RULES = "built-in rules"  # recorded as the evaluator when no judge model is configured
 
 
 def _prompt_hash() -> str:
@@ -51,7 +52,6 @@ def _generate_heuristic_judgment(
     output_data: dict,
     error_message: str | None,
     phase1_eval: EvaluationCreate | None,
-    phase2_eval: EvaluationCreate | None,
 ) -> tuple[EvaluationVerdict, float, str, str, str | None]:
     """Fallback judge logic when external LLM API is unavailable.
 
@@ -85,31 +85,6 @@ def _generate_heuristic_judgment(
             suggested_fix = "Ensure search or query parameters are broad enough to return results."
             return verdict, score, summary, reasoning, suggested_fix
 
-    # Check Phase 2 semantic drift verdict
-    if phase2_eval is not None:
-        if phase2_eval.verdict == EvaluationVerdict.FAILURE:
-            drift_score = phase2_eval.score or 0.0
-            verdict = EvaluationVerdict.FAILURE
-            score = drift_score
-            summary = (
-                f"The AI generated output that appears disconnected from the input goal "
-                f"(semantic alignment score: {drift_score:.2f})."
-            )
-            reasoning = (
-                f"Semantic drift detected below threshold {phase2_eval.details.get('drift_threshold', 0.70)}. "
-                f"Similarity was {phase2_eval.details.get('cosine_similarity', 0.0)}."
-            )
-            suggested_fix = "Tighten prompt constraints and specify explicit output format to prevent hallucination."
-            return verdict, score, summary, reasoning, suggested_fix
-        elif phase2_eval.verdict == EvaluationVerdict.WARNING:
-            drift_score = phase2_eval.score or 0.75
-            verdict = EvaluationVerdict.WARNING
-            score = drift_score
-            summary = f"This step produced an answer with minor deviations from the input (alignment score: {drift_score:.2f})."
-            reasoning = f"Mild semantic drift detected (score: {drift_score}). Output may be overly concise."
-            suggested_fix = "Provide clearer context in the prompt to keep the model focused on the objective."
-            return verdict, score, summary, reasoning, suggested_fix
-
     # Check empty output
     if not output_data or (isinstance(output_data, dict) and len(output_data) == 0):
         verdict = EvaluationVerdict.WARNING
@@ -122,10 +97,33 @@ def _generate_heuristic_judgment(
     # Default: Pass
     verdict = EvaluationVerdict.PASS
     score = 0.95
-    summary = f"This step completed successfully and the output matches the expected requirements."
-    reasoning = f"The output for '{name}' was produced without errors and conforms to inputs."
+    summary = "This step ran without errors. Whether its answer is right was not judged, because no judge model is set up."
+    reasoning = "Only built-in rules were applied: no error, no failed tool response and a non-empty output."
     suggested_fix = None
     return verdict, score, summary, reasoning, suggested_fix
+
+
+_VERDICT_WORDS = {
+    "pass": EvaluationVerdict.PASS, "passed": EvaluationVerdict.PASS,
+    "warn": EvaluationVerdict.WARNING, "warning": EvaluationVerdict.WARNING,
+    "fail": EvaluationVerdict.FAILURE, "failed": EvaluationVerdict.FAILURE, "failure": EvaluationVerdict.FAILURE,
+}
+
+
+def _read_verdict(reply) -> EvaluationVerdict:
+    """Understand the judge's verdict, or raise. An unclear reply must never count as a pass."""
+    word = reply.get("verdict") if isinstance(reply, dict) else None
+    verdict = _VERDICT_WORDS.get(str(word).strip().lower())
+    if verdict is None:
+        raise ValueError(f"the judge gave no usable verdict: {str(reply)[:200]}")
+    return verdict
+
+
+def _read_score(reply: dict) -> float | None:
+    try:
+        return max(0.0, min(1.0, float(reply["score"])))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 async def evaluate_with_llm(
@@ -137,7 +135,6 @@ async def evaluate_with_llm(
     error_message: str | None = None,
     latency_ms: float = 0.0,
     phase1_eval: EvaluationCreate | None = None,
-    phase2_eval: EvaluationCreate | None = None,
 ) -> EvaluationCreate:
     """Run LLM-as-a-judge evaluation on a span with full metadata recording."""
     settings = get_settings()
@@ -149,8 +146,8 @@ async def evaluate_with_llm(
     api_key = settings.JUDGE_LLM_API_KEY
     current_prompt_hash = _prompt_hash()
 
-    # If OpenAI API Key is provided, call external LLM
-    if api_key and api_key.strip():
+    # A local model server usually needs an address but no key.
+    if (api_key and api_key.strip()) or settings.OPENAI_BASE_URL:
         user_content = {
             "step_name": name,
             "step_kind": kind_val,
@@ -159,12 +156,11 @@ async def evaluate_with_llm(
             "error_message": error_message,
             "latency_ms": latency_ms,
             "phase1_tool_check": phase1_eval.model_dump() if phase1_eval else None,
-            "phase2_semantic_drift": phase2_eval.model_dump() if phase2_eval else None,
         }
 
         url = f"{settings.OPENAI_BASE_URL.rstrip('/') if settings.OPENAI_BASE_URL else 'https://api.openai.com/v1'}/chat/completions"
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {api_key or 'none'}",
             "Content-Type": "application/json",
         }
         body = {
@@ -188,15 +184,9 @@ async def evaluate_with_llm(
                     content_str = resp_json["choices"][0]["message"]["content"]
                     parsed = json.loads(content_str)
 
-                    raw_verdict = str(parsed.get("verdict", "pass")).lower()
-                    if raw_verdict in ("pass", "warning", "failure", "error"):
-                        verdict = EvaluationVerdict(raw_verdict)
-                    else:
-                        verdict = EvaluationVerdict.PASS
-
-                    score = float(parsed.get("score", 0.95))
-                    score = max(0.0, min(1.0, score))
-                    summary = parsed.get("summary", "Step executed successfully.")
+                    verdict = _read_verdict(parsed)
+                    score = _read_score(parsed)
+                    summary = parsed.get("summary")
                     reasoning = parsed.get("reasoning", "")
                     suggested_fix = parsed.get("suggested_fix")
 
@@ -224,7 +214,7 @@ async def evaluate_with_llm(
                         span_id=span_id,
                         phase=EvaluationPhase.JUDGE_LLM,
                         verdict=EvaluationVerdict.ERROR,
-                        score=0.0,
+                        score=None,
                         details={"error": err_msg},
                         summary="Judge evaluation encountered an HTTP error.",
                         evaluator_version=EVALUATOR_VERSION,
@@ -240,7 +230,7 @@ async def evaluate_with_llm(
                 span_id=span_id,
                 phase=EvaluationPhase.JUDGE_LLM,
                 verdict=EvaluationVerdict.ERROR,
-                score=0.0,
+                score=None,
                 details={"error": str(e)},
                 summary="Judge evaluation encountered an unexpected exception.",
                 evaluator_version=EVALUATOR_VERSION,
@@ -257,24 +247,20 @@ async def evaluate_with_llm(
         output_data=out,
         error_message=error_message,
         phase1_eval=phase1_eval,
-        phase2_eval=phase2_eval,
     )
 
     return EvaluationCreate(
         span_id=span_id,
         phase=EvaluationPhase.JUDGE_LLM,
         verdict=verdict,
-        score=score,
+        score=score if verdict != EvaluationVerdict.PASS else None,  # rules cannot grade a good answer
         details={
-            "judge_model": f"{judge_model} (heuristic fallback)",
-            "judge_prompt_tokens": len(str(inp)) // 4 + 50,
-            "judge_completion_tokens": len(summary) // 4 + 20,
+            "judge_model": RULES,
             "reasoning": reasoning,
             "suggested_fix": suggested_fix,
         },
         summary=summary,
         evaluator_version=EVALUATOR_VERSION,
-        evaluator_model=judge_model,
-        prompt_hash=current_prompt_hash,
+        evaluator_model=RULES,
     )
 

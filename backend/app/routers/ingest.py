@@ -9,21 +9,23 @@ Owner: Prashlesh
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer, selectinload
 
 from app.database import get_db
 from app.models import Evaluation, TraceRun, TraceSpan
 from app.schemas import (
-    EvaluationCreate,
     EvaluationResponse,
     RunCreate,
+    RunFinish,
     RunResponse,
     SpanBatchCreate,
     SpanCreate,
     SpanResponse,
 )
+from app.utils.verdict import compute_effective_verdict
 
 router = APIRouter(prefix="/api/v1/traces", tags=["Telemetry Ingestion"])
 
@@ -31,10 +33,6 @@ router = APIRouter(prefix="/api/v1/traces", tags=["Telemetry Ingestion"])
 # ──────────────────────────────────────────
 # Helper: convert ORM model → Pydantic response
 # ──────────────────────────────────────────
-
-
-from app.utils.verdict import compute_effective_verdict
-from sqlalchemy import case
 
 
 def _run_to_response(run: TraceRun, span_count: int = 0) -> RunResponse:
@@ -125,15 +123,55 @@ async def create_run(
     A run is the top-level container for all spans (steps) in a single
     agent execution. The SDK calls this once at the start of a pipeline.
     """
-    run = TraceRun(
-        name=payload.name,
-        metadata_=payload.metadata,
-    )
-    db.add(run)
+    values = {"name": payload.name, "metadata_": payload.metadata}
+    if payload.id:
+        values["id"] = payload.id
+    stmt = pg_insert(TraceRun).values(**values)
+    # Spans may arrive first and create a placeholder run, so fill that one in.
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["id"],
+        set_={"name": stmt.excluded.name, "metadata": stmt.excluded.metadata},
+    ).returning(TraceRun)
+    run = (await db.execute(stmt)).scalar_one()
+
+    return _run_to_response(run, span_count=0)
+
+
+# ──────────────────────────────────────────
+# POST /api/v1/traces/runs/{run_id}/finish — Close a run
+# ──────────────────────────────────────────
+
+
+@router.post(
+    "/runs/{run_id}/finish",
+    response_model=RunResponse,
+    summary="Mark a run as completed or failed and compute its totals",
+)
+async def finish_run(
+    run_id: UUID,
+    payload: RunFinish,
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the final status and add up tokens and wall-clock time of the original steps."""
+    run = await db.get(TraceRun, run_id)
+    if not run:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Run {run_id} not found")
+
+    elapsed = func.max(TraceSpan.ended_at) - func.min(TraceSpan.started_at)
+    count, tokens, seconds = (
+        await db.execute(
+            select(func.count(), func.coalesce(func.sum(TraceSpan.token_count), 0), func.extract("epoch", elapsed))
+            .where(TraceSpan.run_id == run_id, TraceSpan.rewind_group_id.is_(None))
+        )
+    ).one()
+
+    run.status = payload.status
+    run.total_tokens = tokens
+    run.total_latency_ms = float(seconds or 0) * 1000
     await db.flush()
     await db.refresh(run)
 
-    return _run_to_response(run, span_count=0)
+    return _run_to_response(run, span_count=count)
 
 
 # ──────────────────────────────────────────
@@ -141,89 +179,60 @@ async def create_run(
 # ──────────────────────────────────────────
 
 
-async def _upsert_span(span_data: SpanCreate, db: AsyncSession) -> TraceSpan:
-    """Upsert a single span. Idempotent on span ID.
+_TERMINAL = ("completed", "failed", "cancelled", "rewound", "skipped")
 
-    Handles edge cases from Section 14:
-    - S-01: Child span arrives before parent (no blocking FK/check)
-    - S-02: Auto-creates placeholder run if run does not exist yet
-    - S-03: Forward-only status updates (running cannot overwrite completed/failed)
+
+async def _upsert_spans(spans: list[SpanCreate], db: AsyncSession) -> list[TraceSpan]:
+    """Insert or update spans in a fixed number of queries. Safe to repeat.
+
+    - A child may arrive before its parent, and a span before its run (S-01, S-02).
+    - A late "running" update never overwrites a finished span (S-03).
     """
-    # S-02: Auto-create placeholder run if not already present
-    run = await db.get(TraceRun, span_data.run_id)
-    if not run:
-        run = TraceRun(
-            id=span_data.run_id,
-            name=f"Run {str(span_data.run_id)[:8]}",
-            status="running",
-        )
-        db.add(run)
-        await db.flush()
+    latest: dict[UUID, SpanCreate] = {}
+    for span in spans:
+        known = latest.get(span.id)
+        if known and known.status.value in _TERMINAL and span.status.value == "running":
+            continue
+        latest[span.id] = span
+    if not latest:
+        return []
 
-    # S-03: Upsert using PostgreSQL INSERT ... ON CONFLICT DO UPDATE
-    # Protect terminal statuses from being overwritten by delayed 'running' updates
-    terminal_statuses = ("completed", "failed", "cancelled", "rewound", "skipped")
+    run_ids = {span.run_id for span in latest.values()}
+    await db.execute(
+        pg_insert(TraceRun)
+        .values([{"id": run_id, "name": f"Run {str(run_id)[:8]}"} for run_id in run_ids])
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
 
     stmt = pg_insert(TraceSpan).values(
-        id=span_data.id,
-        run_id=span_data.run_id,
-        parent_span_id=span_data.parent_span_id,
-        name=span_data.name,
-        kind=span_data.kind.value,
-        status=span_data.status.value,
-        input_data=span_data.input_data,
-        output_data=span_data.output_data,
-        error_message=span_data.error_message,
-        latency_ms=span_data.latency_ms,
-        token_count=span_data.token_count,
-        model_name=span_data.model_name,
-        metadata_=span_data.metadata,
-        started_at=span_data.started_at,
-        ended_at=span_data.ended_at,
-        side_effects=span_data.side_effects,
-        llm_request=span_data.llm_request,
-        cost_usd=span_data.cost_usd,
+        [
+            {**span.model_dump(exclude={"metadata"}, mode="python"), "metadata_": span.metadata,
+             "kind": span.kind.value, "status": span.status.value}
+            for span in latest.values()
+        ]
     )
-
-    # Status update condition: if existing status is in terminal_statuses and incoming is 'running', keep existing
-    new_status_expr = case(
-        (
-            (TraceSpan.status.in_(terminal_statuses)) & (stmt.excluded.status == "running"),
-            TraceSpan.status,
-        ),
-        else_=stmt.excluded.status,
+    updated = (
+        "status", "output_data", "error_message", "latency_ms", "token_count", "metadata", "model_name",
+        "started_at", "ended_at", "side_effects", "llm_request", "cost_usd", "rewind_group_id",
+        "origin_span_id", "updated_at",
     )
-
     stmt = stmt.on_conflict_do_update(
         index_elements=["id"],
-        set_={
-            "status": new_status_expr,
-            "output_data": stmt.excluded.output_data,
-            "error_message": stmt.excluded.error_message,
-            "latency_ms": stmt.excluded.latency_ms,
-            "token_count": stmt.excluded.token_count,
-            "metadata": stmt.excluded.metadata,
-            "started_at": stmt.excluded.started_at,
-            "ended_at": stmt.excluded.ended_at,
-            "side_effects": stmt.excluded.side_effects,
-            "llm_request": stmt.excluded.llm_request,
-            "cost_usd": stmt.excluded.cost_usd,
-        },
+        set_={column: stmt.excluded[column] for column in updated},
+        where=not_(and_(TraceSpan.status.in_(_TERMINAL), stmt.excluded.status == "running")),
     )
-
     await db.execute(stmt)
-    await db.flush()
+    if replayed := {span.run_id for span in latest.values() if span.rewind_group_id}:
+        await db.execute(update(TraceRun).where(TraceRun.id.in_(replayed)).values(has_rewinds=True))
 
-    # Fetch the upserted span with evaluations
-    result = await db.execute(
-        select(TraceSpan).where(TraceSpan.id == span_data.id)
+    stored = await db.execute(
+        select(TraceSpan)
+        .where(TraceSpan.id.in_(latest))
+        .options(defer(TraceSpan.embedding), selectinload(TraceSpan.evaluations))
+        .execution_options(populate_existing=True)
     )
-    span = result.scalar_one()
-
-    # Eagerly load evaluations
-    await db.refresh(span, ["evaluations"])
-
-    return span
+    by_id = {span.id: span for span in stored.scalars()}
+    return [by_id[span_id] for span_id in latest]
 
 
 @router.post(
@@ -241,7 +250,7 @@ async def create_span(
     Idempotent: if a span with the given ID already exists, it will be
     updated with the new data. This handles network retries gracefully.
     """
-    span = await _upsert_span(payload, db)
+    (span,) = await _upsert_spans([payload], db)
     return _span_to_response(span)
 
 
@@ -262,85 +271,7 @@ async def create_spans_batch(
 ):
     """Batch upsert multiple spans in a single request.
 
-    Accepts up to 100 spans. Each span is individually upserted.
+    Accepts up to 100 spans and stores them together.
     This is the primary endpoint the SDK uses for efficient telemetry shipping.
     """
-    results = []
-    for span_data in payload.spans:
-        span = await _upsert_span(span_data, db)
-        results.append(_span_to_response(span))
-
-    return results
-
-
-# ──────────────────────────────────────────
-# Evaluation ingestion (for Abhishek's evaluator)
-# ──────────────────────────────────────────
-
-
-eval_router = APIRouter(prefix="/api/v1", tags=["Evaluations"])
-
-
-@eval_router.post(
-    "/evaluations",
-    response_model=EvaluationResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Store an evaluation result",
-)
-async def create_evaluation(
-    payload: EvaluationCreate,
-    db: AsyncSession = Depends(get_db),
-):
-    """Store an evaluation result for a span.
-
-    Uses upsert on (span_id, phase) — each span gets at most one
-    evaluation per phase. Re-evaluations overwrite previous results.
-    """
-    # Verify the span exists
-    span = await db.get(TraceSpan, payload.span_id)
-    if not span:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Span {payload.span_id} not found",
-        )
-
-    stmt = pg_insert(Evaluation).values(
-        span_id=payload.span_id,
-        phase=payload.phase.value,
-        verdict=payload.verdict.value,
-        score=payload.score,
-        details=payload.details,
-        summary=payload.summary,
-        evaluator_version=payload.evaluator_version,
-        evaluator_model=payload.evaluator_model,
-        prompt_hash=payload.prompt_hash,
-        error_message=payload.error_message,
-    )
-
-    stmt = stmt.on_conflict_do_update(
-        constraint="uq_eval_span_phase",
-        set_={
-            "verdict": stmt.excluded.verdict,
-            "score": stmt.excluded.score,
-            "details": stmt.excluded.details,
-            "summary": stmt.excluded.summary,
-            "evaluator_version": stmt.excluded.evaluator_version,
-            "evaluator_model": stmt.excluded.evaluator_model,
-            "prompt_hash": stmt.excluded.prompt_hash,
-            "error_message": stmt.excluded.error_message,
-        },
-    )
-
-    await db.execute(stmt)
-    await db.flush()
-
-    # Fetch the upserted evaluation
-    result = await db.execute(
-        select(Evaluation).where(
-            Evaluation.span_id == payload.span_id,
-            Evaluation.phase == payload.phase.value,
-        )
-    )
-    evaluation = result.scalar_one()
-
-    return _eval_to_response(evaluation)
+    return [_span_to_response(span) for span in await _upsert_spans(payload.spans, db)]

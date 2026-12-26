@@ -11,7 +11,6 @@ Run with:
 """
 
 import asyncio
-import random
 import uuid
 from datetime import datetime, timezone, timedelta
 
@@ -24,12 +23,6 @@ from app.models import TraceRun, TraceSpan, Evaluation
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _random_embedding(dim: int = 384) -> list[float]:
-    """Generate a random 384-dim vector (simulates MiniLM output)."""
-    random.seed(42)  # Reproducible
-    return [round(random.uniform(-1, 1), 6) for _ in range(dim)]
 
 
 async def seed():
@@ -114,7 +107,6 @@ async def _seed_run_1_linear_success(db: AsyncSession):
         input_data={"system": "You are a helpful support agent. Summarize this clearly.", "content": "To reset your password: 1) Go to Settings..."},
         output_data={"summary": "To reset your Acme Portal password: Go to Settings → Security → Reset Password. Enter your email and check your inbox for the reset link."},
         latency_ms=1200.0, token_count=1450, model_name="gpt-4o",
-        embedding=_random_embedding(),
     )
 
     # Span 4: Send email (child of s3)
@@ -137,8 +129,6 @@ async def _seed_run_1_linear_success(db: AsyncSession):
         evals = [
             Evaluation(span_id=span_id, phase="tool_check", verdict="pass", score=1.0,
                        details={"schema_valid": True, "http_status": 200}, summary=None),
-            Evaluation(span_id=span_id, phase="semantic_drift", verdict="pass", score=0.92,
-                       details={"cosine_similarity": 0.92, "drift_threshold": 0.70, "drift_detected": False}, summary=None),
             Evaluation(span_id=span_id, phase="judge_llm", verdict="pass", score=0.95,
                        details={"judge_model": "gpt-4o-mini", "reasoning": "Output is accurate and well-structured."},
                        summary="This step completed correctly. The output accurately reflects the input data."),
@@ -189,10 +179,9 @@ async def _seed_run_2_branching_warning(db: AsyncSession):
         input_data={"articles": ["EU AI Act Enforcement Begins", "OpenAI Responds to New Compliance Requirements"]},
         output_data={"summary": "The EU has begun enforcing the AI Act, requiring companies to comply with transparency and risk assessment rules. OpenAI has published their compliance roadmap."},
         latency_ms=1400.0, token_count=1200, model_name="gpt-4o",
-        embedding=_random_embedding(),
     )
 
-    # Branch B: Sentiment analysis (child of root) — warning (mild drift)
+    # Branch B: Sentiment analysis (child of root) — warning (a claim the input does not support)
     branch_b_id = uuid.uuid4()
     branch_b = TraceSpan(
         id=branch_b_id, run_id=run_id, parent_span_id=root_id,
@@ -201,7 +190,6 @@ async def _seed_run_2_branching_warning(db: AsyncSession):
         input_data={"text": "EU AI Act Enforcement Begins. OpenAI Responds to New Compliance Requirements."},
         output_data={"sentiment": "cautiously_optimistic", "confidence": 0.72, "note": "Market sees regulation as positive long-term but costly short-term. Some analysts predict a 15% increase in compliance spending."},
         latency_ms=1100.0, token_count=800, model_name="gpt-4o",
-        embedding=_random_embedding(),
     )
 
     # Final: Decision node (child of both branches — uses branch_a as parent for simplicity)
@@ -224,20 +212,15 @@ async def _seed_run_2_branching_warning(db: AsyncSession):
         db.add_all([
             Evaluation(span_id=span_id, phase="tool_check", verdict="pass", score=1.0,
                        details={"schema_valid": True, "http_status": 200}),
-            Evaluation(span_id=span_id, phase="semantic_drift", verdict="pass", score=0.88,
-                       details={"cosine_similarity": 0.88, "drift_threshold": 0.70, "drift_detected": False}),
             Evaluation(span_id=span_id, phase="judge_llm", verdict="pass", score=0.90,
                        details={"judge_model": "gpt-4o-mini"},
                        summary="Step completed correctly with accurate output."),
         ])
 
-    # Branch B: WARNING — mild semantic drift
+    # Branch B: WARNING — a claim the input does not support
     db.add_all([
         Evaluation(span_id=branch_b_id, phase="tool_check", verdict="pass", score=1.0,
                    details={"schema_valid": True}),
-        Evaluation(span_id=branch_b_id, phase="semantic_drift", verdict="warning", score=0.73,
-                   details={"cosine_similarity": 0.73, "drift_threshold": 0.70, "drift_detected": False,
-                            "note": "Output includes analyst predictions not present in input"}),
         Evaluation(span_id=branch_b_id, phase="judge_llm", verdict="warning", score=0.68,
                    details={"judge_model": "gpt-4o-mini",
                             "reasoning": "The output mentions a '15% increase in compliance spending' which is not supported by the input articles. This may be a hallucination."},
@@ -301,7 +284,6 @@ async def _seed_run_3_failed_hallucination(db: AsyncSession):
             "recommended_action": "Assign to Enterprise sales team immediately"
         },
         latency_ms=1800.0, token_count=1200, model_name="gpt-4o",
-        embedding=_random_embedding(),
     )
 
     # Step 4: Auto-assign to sales team — CRASHED (child of s3)
@@ -326,8 +308,6 @@ async def _seed_run_3_failed_hallucination(db: AsyncSession):
         db.add_all([
             Evaluation(span_id=span_id, phase="tool_check", verdict="pass", score=1.0,
                        details={"schema_valid": True, "http_status": 200}),
-            Evaluation(span_id=span_id, phase="semantic_drift", verdict="pass", score=0.91,
-                       details={"cosine_similarity": 0.91, "drift_threshold": 0.70, "drift_detected": False}),
             Evaluation(span_id=span_id, phase="judge_llm", verdict="pass", score=0.93,
                        details={"judge_model": "gpt-4o-mini"},
                        summary="Step completed correctly."),
@@ -337,9 +317,6 @@ async def _seed_run_3_failed_hallucination(db: AsyncSession):
     db.add_all([
         Evaluation(span_id=s3_id, phase="tool_check", verdict="pass", score=1.0,
                    details={"schema_valid": True}),
-        Evaluation(span_id=s3_id, phase="semantic_drift", verdict="failure", score=0.41,
-                   details={"cosine_similarity": 0.41, "drift_threshold": 0.70, "drift_detected": True,
-                            "note": "Output contains major claims not present in input: $100M Series C, 500 employees, Fortune 500"}),
         Evaluation(span_id=s3_id, phase="judge_llm", verdict="failure", score=0.25,
                    details={"judge_model": "gpt-4o-mini",
                             "reasoning": "The LLM fabricated multiple facts: NovaTech is a Series B company with $25M funding and 120 employees, but the output claims it closed a '$100M Series C round', is 'expanding to 500 employees', and is a 'Fortune 500 company'. None of these claims exist in the input data. The lead was scored as 'Enterprise' tier based on hallucinated data, leading to incorrect downstream routing."},
@@ -351,8 +328,6 @@ async def _seed_run_3_failed_hallucination(db: AsyncSession):
         Evaluation(span_id=s4_id, phase="tool_check", verdict="failure", score=0.0,
                    details={"schema_valid": True, "http_status": 404,
                             "error": "Team 'Enterprise' does not exist. Available: SMB, MidMarket, Strategic"}),
-        Evaluation(span_id=s4_id, phase="semantic_drift", verdict="failure", score=0.0,
-                   details={"note": "Span failed before producing output"}),
         Evaluation(span_id=s4_id, phase="judge_llm", verdict="failure", score=0.15,
                    details={"judge_model": "gpt-4o-mini",
                             "reasoning": "This step crashed because it tried to assign the lead to an 'Enterprise' sales team that doesn't exist in the CRM. The root cause is the previous step (score_lead_with_llm) which hallucinated that NovaTech is an enterprise-grade company. The available teams are: SMB, MidMarket, Strategic."},

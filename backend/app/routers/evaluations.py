@@ -5,6 +5,7 @@ Handles triggering evaluation runs on spans and runs, and storing evaluations.
 Owner: Abhishek
 """
 
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,25 +14,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Evaluation, TraceRun, TraceSpan
-from app.schemas import EvaluationCreate, EvaluationResponse
-from app.services.evaluator import evaluate_run_spans, evaluate_span
+from app.models import CheckJob, Evaluation, TraceRun, TraceSpan
+from app.routers.ingest import _eval_to_response
+from app.schemas import CheckProgress, EvaluationCreate, EvaluationResponse
+from app.services.evaluator import check_in_background, evaluate_span
 
 router = APIRouter(prefix="/api/v1", tags=["Evaluations"])
-
-
-def _eval_to_response(evaluation: Evaluation) -> EvaluationResponse:
-    """Convert an Evaluation ORM model to an EvaluationResponse."""
-    return EvaluationResponse(
-        id=evaluation.id,
-        span_id=evaluation.span_id,
-        phase=evaluation.phase,
-        verdict=evaluation.verdict,
-        score=evaluation.score,
-        details=evaluation.details or {},
-        summary=evaluation.summary,
-        created_at=evaluation.created_at,
-    )
 
 
 @router.post(
@@ -49,6 +37,7 @@ async def create_evaluation(
     Uses upsert on (span_id, phase) — each span gets at most one
     evaluation per phase. Re-evaluations overwrite previous results.
     """
+    # Verify the span exists
     span = await db.get(TraceSpan, payload.span_id)
     if not span:
         raise HTTPException(
@@ -63,6 +52,10 @@ async def create_evaluation(
         score=payload.score,
         details=payload.details,
         summary=payload.summary,
+        evaluator_version=payload.evaluator_version,
+        evaluator_model=payload.evaluator_model,
+        prompt_hash=payload.prompt_hash,
+        error_message=payload.error_message,
     )
 
     stmt = stmt.on_conflict_do_update(
@@ -72,12 +65,17 @@ async def create_evaluation(
             "score": stmt.excluded.score,
             "details": stmt.excluded.details,
             "summary": stmt.excluded.summary,
+            "evaluator_version": stmt.excluded.evaluator_version,
+            "evaluator_model": stmt.excluded.evaluator_model,
+            "prompt_hash": stmt.excluded.prompt_hash,
+            "error_message": stmt.excluded.error_message,
         },
     )
 
     await db.execute(stmt)
     await db.flush()
 
+    # Fetch the upserted evaluation
     result = await db.execute(
         select(Evaluation).where(
             Evaluation.span_id == payload.span_id,
@@ -118,23 +116,47 @@ async def trigger_span_evaluation(
 
 @router.post(
     "/runs/{run_id}/evaluate",
-    response_model=list[EvaluationResponse],
-    status_code=status.HTTP_200_OK,
-    summary="Trigger evaluation for all spans in a run",
+    response_model=CheckProgress,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Check all steps of a run in the background",
 )
-async def trigger_run_evaluation(
-    run_id: UUID,
-    db: AsyncSession = Depends(get_db),
-):
-    """Trigger evaluation across all spans of a given trace run."""
-    run = await db.get(TraceRun, run_id)
-    if not run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Run {run_id} not found",
-        )
+async def check_run(run_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Start the checks and answer at once. Follow them with `GET` on the same address."""
+    await _run_or_404(run_id, db, lock=True)  # so that two requests cannot both start the checks
+    job = await db.get(CheckJob, run_id)
+    if job and _is_running(job):
+        return _progress(job)
 
-    evaluations = await evaluate_run_spans(run_id, db)
+    ran = select(TraceSpan.id).where(TraceSpan.run_id == run_id, TraceSpan.status.in_(("completed", "failed")))
+    span_ids = list(await db.scalars(ran))
+    if not job:
+        job = CheckJob(run_id=run_id)
+        db.add(job)
+    job.total, job.checked, job.failed, job.updated_at = len(span_ids), 0, 0, datetime.now(timezone.utc)
+    progress = _progress(job)
     await db.commit()
+    check_in_background(run_id, span_ids)
+    return progress
 
-    return [_eval_to_response(e) for e in evaluations]
+
+@router.get("/runs/{run_id}/evaluate", response_model=CheckProgress, summary="How far the checks of a run have come")
+async def check_progress(run_id: UUID, db: AsyncSession = Depends(get_db)):
+    await _run_or_404(run_id, db)
+    job = await db.get(CheckJob, run_id)
+    return _progress(job) if job else CheckProgress(running=False, checked=0, total=0, failed=0)
+
+
+async def _run_or_404(run_id: UUID, db: AsyncSession, lock: bool = False) -> TraceRun:
+    run = await db.get(TraceRun, run_id, with_for_update=lock)
+    if not run:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Run {run_id} not found")
+    return run
+
+
+def _is_running(job: CheckJob) -> bool:
+    # A server that was stopped half-way leaves the count unfinished, but it no longer moves.
+    return job.checked < job.total and datetime.now(timezone.utc) - job.updated_at < timedelta(minutes=2)
+
+
+def _progress(job: CheckJob) -> CheckProgress:
+    return CheckProgress(running=_is_running(job), checked=job.checked, total=job.total, failed=job.failed)

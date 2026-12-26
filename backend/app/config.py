@@ -13,12 +13,17 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://fathom:fathom@localhost:5432/fathom"
     FATHOM_ENDPOINT: str = "http://localhost:8000/api/v1"
 
+    # With a key set, every request must send "Authorization: Bearer <key>".
+    # Without one, anyone who can reach the server can read all traces and re-run agents.
+    FATHOM_API_KEY: str | None = None
+
+    # Folder of the built frontend. The server then shows it at "/", next to the API.
+    UI_DIR: str | None = None
+
     # CORS origins allowed (frontend dev server)
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
 
     # Evaluation Engine configuration (Abhishek)
-    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
-    DRIFT_THRESHOLD: float = 0.70
     JUDGE_LLM_API_KEY: str | None = None
     JUDGE_LLM_MODEL: str = "gpt-4o-mini"
     OPENAI_BASE_URL: str | None = None
