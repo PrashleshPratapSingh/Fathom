@@ -16,6 +16,13 @@ export function formatAge(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/** 0.004 reads as "0.4%", 0.97 as "97%". */
+export function asPercent(share: number): string {
+  const percent = share * 100;
+  if (percent > 0 && percent < 0.1) return 'under 0.1%';
+  return `${percent > 0 && percent < 2 ? percent.toFixed(1) : Math.round(percent)}%`;
+}
+
 export function plural(count: number, word: string): string {
   return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
 }
@@ -29,4 +36,9 @@ export function stepName(name: string, isDevMode: boolean): string {
 
 export function toJson(value: unknown): string {
   return JSON.stringify(value ?? {}, null, 2);
+}
+
+/** An upper limit in a sentence: "at most 1.3%". */
+export function atMostPercent(share: number): string {
+  return share < 0.001 ? 'less than 0.1%' : `at most ${asPercent(share)}`;
 }

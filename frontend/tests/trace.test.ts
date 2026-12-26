@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { DagResponse, RootCauseAttribution, SpanResponse } from '../src/types/api';
+import { atMostPercent } from '../src/utils/format';
+import { buildVersions, describeVersion, whyNoRewind } from '../src/utils/trace';
+
+const T0 = Date.parse('2026-01-01T00:00:00Z');
+const REPLAYED_AT = Date.parse('2026-01-02T09:30:00Z');
+
+/** One step. `at` and `ms` are milliseconds after the start of the run. */
+function step(id: string, at: number, ms: number, more: Partial<SpanResponse> = {}): SpanResponse {
+  const started = new Date(T0 + at).toISOString();
+  return {
+    id, run_id: 'run', parent_span_id: null, name: id, kind: 'llm_call', status: 'completed', input_data: {},
+    output_data: {}, error_message: null, latency_ms: ms, token_count: 0, model_name: null, metadata: {},
+    started_at: started, created_at: started, updated_at: started, evaluations: [], ...more,
+  };
+}
+
+const replayed = (id: string, at: number, ms: number, origin: string | null, more: Partial<SpanResponse> = {}) =>
+  step(id, 0, ms, {
+    started_at: new Date(REPLAYED_AT + at).toISOString(),
+    rewind_group_id: 'g', origin_span_id: origin, metadata: { replay: 'ran', replayed_from: 'plan' }, ...more,
+  });
+
+function dag(spans: SpanResponse[], root_cause: Partial<RootCauseAttribution> | null = null): DagResponse {
+  return { run: {} as DagResponse['run'], spans, root_span_ids: [], can_replay: false, links: [], root_cause: root_cause as RootCauseAttribution };
+}
+
+const RUN = [
+  step('pipeline', 0, 1000),
+  step('look', 0, 100, { parent_span_id: 'pipeline' }),
+  step('plan', 100, 300, { parent_span_id: 'pipeline' }),
+  step('search', 400, 200, { parent_span_id: 'pipeline' }),
+  step('send', 600, 400, { parent_span_id: 'pipeline' }),
+];
+
+const REPLAY = [
+  replayed('pipeline2', 0, 600, 'pipeline'), // restoring the steps before the restart took no time
+  replayed('plan2', 0, 500, 'plan', { parent_span_id: 'pipeline2' }),
+  replayed('lookup2', 500, 50, null, { parent_span_id: 'pipeline2' }),
+];
+
+const name = (span: SpanResponse) => span.name;
+const ids = (version: { steps: { span: SpanResponse }[] }) => version.steps.map((s) => s.span.id);
+
+test('a replay keeps what came before, and only shows what really happened after', () => {
+  const [original, rewind] = buildVersions(dag([...RUN, ...REPLAY]));
+  assert.deepEqual(ids(original), ['pipeline', 'look', 'plan', 'search', 'send']);
+  // The agent took another path this time: no search and no send, but a new lookup.
+  assert.deepEqual(ids(rewind), ['pipeline2', 'look', 'plan2', 'lookup2']);
+  assert.equal(rewind.rewoundId, 'plan2');
+  assert.deepEqual(rewind.steps.map((s) => s.parentId), [null, 'pipeline2', 'pipeline2', 'pipeline2']);
+});
+
+test('a replay made a day later is drawn on the clock of the original run', () => {
+  const rewind = buildVersions(dag([...RUN, ...REPLAY]))[1];
+  assert.equal(rewind.timing, 'measured');
+  assert.deepEqual(rewind.steps.map((s) => [s.start, s.end]), [[0, 700], [0, 100], [100, 600], [600, 650]]);
+});
+
+test('a replay that stopped before a write says where', () => {
+  const stopped = replayed('send2', 550, 0, 'send', { status: 'pending', metadata: { replay: 'stopped', replayed_from: 'plan' } });
+  const rewind = buildVersions(dag([...RUN, ...REPLAY, stopped]))[1];
+  assert.equal(describeVersion(rewind, name).headline, 'Ran again up to step\u00a05, send2');
+});
+
+const CAUSE = {
+  method: 'replay' as const, span_id: 'plan', proven: true, confidence: 0.97, p_value: 0.004, fail_rate_redone: 0.2,
+  fail_rate_kept: 1, replays: 31, belief: { plan: 0.97 }, path: ['plan'], explanation: 'From the SDK.', blocked_by: null,
+};
+
+test('a proven cause is the finding, even when the step itself looks fine', () => {
+  const [version] = buildVersions(dag(RUN, CAUSE));
+  assert.equal(version.origin?.span.id, 'plan');
+  assert.equal(version.cause?.proven, true);
+  const { headline } = describeVersion(version, name);
+  assert.equal(headline, 'Step\u00a03, plan, decided this failure');
+});
+
+test('an unproven cause is worded as likely', () => {
+  const [version] = buildVersions(dag(RUN, { ...CAUSE, proven: false, confidence: 0.62 }));
+  assert.deepEqual(describeVersion(version, name), {
+    headline: 'Step\u00a03, plan, is the most likely cause',
+    detail: 'It is 62% sure after 31 replays, but not proven.',
+  });
+});
+
+test('replays that a write stopped say what to do next', () => {
+  const [version] = buildVersions(dag(RUN, { ...CAUSE, span_id: null, proven: false, blocked_by: 'send' }));
+  const { headline, detail } = describeVersion(version, name);
+  assert.equal(headline, 'Replays could not settle this failure');
+  assert.match(detail!, /stopped at send/);
+});
+
+test('a likely cause says what kept it from being proven', () => {
+  const [version] = buildVersions(dag(RUN, { ...CAUSE, proven: false, blocked_by: 'send' }));
+  const { headline, detail } = describeVersion(version, name);
+  assert.equal(headline, 'Step\u00a03, plan, is the most likely cause');
+  assert.match(detail ?? '', /stopped at send.*simulate/);
+});
+
+test('when no single step decides the failure, none is singled out', () => {
+  const [version] = buildVersions(dag(RUN, { ...CAUSE, span_id: null, proven: false }));
+  assert.equal(version.origin, null);
+  assert.equal(describeVersion(version, name).headline, 'No single step decided this failure');
+});
+
+test('the cause belongs to the original run, not to a replay that changed that step', () => {
+  const [original, rewind] = buildVersions(dag([...RUN, ...REPLAY], CAUSE));
+  assert.ok(original.cause);
+  assert.equal(rewind.cause, null);
+  assert.equal(rewind.origin, null);
+});
+
+test('without replays the first failed check is still the place to start', () => {
+  const [version] = buildVersions(dag([RUN[0], step('plan', 100, 5, { status: 'failed' })], { ...CAUSE, method: 'first_flag' }));
+  assert.equal(version.cause, null);
+  assert.equal(describeVersion(version, name).headline, 'Went wrong at step\u00a02, plan');
+});
+
+test('a chance reads as one sentence, also when it is tiny', () => {
+  assert.equal(atMostPercent(0.013), 'at most 1.3%');
+  assert.equal(atMostPercent(0.00002), 'less than 0.1%');
+});
+
+/** A moment of the run, to the microsecond, as the backend writes it. */
+const micros = (us: number) => `2026-01-01T00:00:00.${String(us).padStart(6, '0')}Z`;
+
+test('a tiny step at the very end of its parent is drawn inside it', () => {
+  const [version] = buildVersions(dag([
+    step('plan', 0, 61.3, { started_at: micros(951) }),
+    step('book', 0, 0.01, { started_at: micros(62_209), parent_span_id: 'plan' }),
+  ]));
+  const [plan, book] = version.steps;
+  assert.ok(book.end <= plan.end, `${book.end} is after ${plan.end}`);
+  assert.notEqual(book.lane, plan.lane);
+});
+
+test('a replay keeps a step that ran in the same millisecond as the restart', () => {
+  const rewind = buildVersions(dag([
+    step('look', 0, 0.1, { started_at: micros(100) }),
+    step('plan', 0, 5, { started_at: micros(300) }),
+    replayed('plan2', 0, 5, 'plan'),
+  ]))[1];
+  assert.deepEqual(ids(rewind), ['look', 'plan2']);
+});
+
+test('a rewind is only offered when something can run it', () => {
+  const [plan, again] = [RUN[2], REPLAY[1]];
+  const run = (status: string, can_replay: boolean) => ({ ...dag(RUN), run: { status } as DagResponse['run'], can_replay });
+  assert.equal(whyNoRewind(plan, run('completed', true)), null);
+  assert.equal(whyNoRewind(plan, run('completed', false)), 'no agent');
+  assert.equal(whyNoRewind(plan, run('running', true)), 'running');
+  assert.equal(whyNoRewind(again, run('completed', true)), 'replay');
+});

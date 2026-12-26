@@ -1,12 +1,14 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CauseProof } from './components/CauseProof';
 import { DepthChart } from './components/DepthChart';
+import { KeyForm } from './components/KeyForm';
 import { ModeToggle, Segmented } from './components/ModeToggle';
 import { NodeInspector } from './components/NodeInspector';
 import { RunList } from './components/RunList';
-import { DagResponse, RewindResponse, RunResponse } from './types/api';
-import { checkRun, errorText, getDag, getRuns } from './utils/api';
-import { stepName } from './utils/format';
-import { buildVersions, describeVersion } from './utils/trace';
+import { CheckProgress, DagResponse, RunResponse } from './types/api';
+import { checkRun, errorText, getDag, getRuns, isLocked, rewindStep, setAccessKey } from './utils/api';
+import { plural, stepName } from './utils/format';
+import { buildVersions, describeVersion, noteFor, whyNoRewind } from './utils/trace';
 
 const DagCanvas = lazy(() => import('./components/DagCanvas'));
 
@@ -46,19 +48,24 @@ export function App() {
 
   const [dag, setDag] = useState<DagResponse | null>(null);
   const [isLoadingRuns, setIsLoadingRuns] = useState(true);
-  const [isChecking, setIsChecking] = useState(false);
+  const [checking, setChecking] = useState<CheckProgress | null>(null);
+  const [lock, setLock] = useState<'open' | 'locked' | 'refused'>('open');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  const openRun = useRef(runId);
+  openRun.current = runId;
 
   const loadRuns = useCallback(async () => {
     try {
       const list = await getRuns();
       setRuns(list);
+      setLock('open');
       setRunId((current) => current ?? (list.find((r) => r.status === 'failed') ?? list[0])?.id ?? null);
       return true;
     } catch (e) {
-      setError(errorText(e));
+      if (isLocked(e)) setLock((before) => (before === 'open' ? 'locked' : 'refused'));
+      else setError(errorText(e));
       return false;
     } finally {
       setIsLoadingRuns(false);
@@ -73,7 +80,7 @@ export function App() {
       if (request === latestRequest.current) setDag(next);
       return true;
     } catch (e) {
-      if (request === latestRequest.current) setError(errorText(e));
+      if (request === latestRequest.current && !isLocked(e)) setError(errorText(e));
       return false;
     }
   }, []);
@@ -140,29 +147,37 @@ export function App() {
 
   const checkSteps = async () => {
     if (!runId) return;
-    setIsChecking(true);
+    setChecking({ running: true, checked: 0, total: 0, failed: 0 });
     setError(null);
     try {
-      await checkRun(runId);
+      let shown = 0;
+      const { failed } = await checkRun(runId, (progress) => {
+        if (openRun.current !== runId) return;
+        setChecking(progress);
+        if (progress.checked > shown) {
+          shown = progress.checked;
+          loadDag(runId);
+        }
+      });
+      if (openRun.current !== runId) return;
       await loadDag(runId);
+      if (failed) setError(`${plural(failed, 'step')} could not be checked. The server log says why.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setIsChecking(false);
+      setChecking(null);
     }
   };
 
-  const showRewind = async (result: RewindResponse) => {
+  const rewind = async (spanId: string, input: Record<string, unknown>) => {
     if (!runId) return;
+    const replay = await rewindStep(runId, spanId, input);
+    // The agent can take a while; do not pull someone back who has moved on to another run.
+    if (openRun.current !== runId) return;
     await Promise.all([loadDag(runId), loadRuns()]);
-    setVersionId(result.rewind_group_id);
-    setStepId(result.rewound_span_id);
-    const held = result.downstream_pending_confirmation.length;
-    setNotice(
-      `New version made. The original is unchanged.${
-        held ? ` ${held === 1 ? '1 later step is' : `${held} later steps are`} on hold because running it could change something outside the agent.` : ''
-      }`,
-    );
+    setVersionId(replay.rewind_group_id!);
+    setStepId(replay.rewound_span_id);
+    setNotice('This is how the agent ran with your input. The original is unchanged.');
   };
 
   const finding = version && describeVersion(version, (span) => stepName(span.name, isDevMode));
@@ -170,6 +185,20 @@ export function App() {
   const shownPane = !isLoadingRuns && runs.length === 0 ? 'run' : pane;
   const canCheck = version?.steps.some((s) => s.tone === 'unchecked') ?? false;
   const byId = useMemo(() => new Map(openDag?.spans.map((s) => [s.id, s])), [openDag]);
+
+  if (lock !== 'open') {
+    return (
+      <div className="flex h-full">
+        <KeyForm
+          wasRefused={lock === 'refused'}
+          onSubmit={(key) => {
+            setAccessKey(key);
+            refresh();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -214,6 +243,7 @@ export function App() {
               {finding.headline}
             </h2>
             {finding.detail && <p className="mt-2 max-w-[65ch]">{finding.detail}</p>}
+            {version.cause && version.origin && <CauseProof cause={version.cause} stepNumber={version.origin.number} />}
             {version.origin && version.steps.length > 8 && view === 'timeline' && (
               <button
                 type="button"
@@ -227,8 +257,8 @@ export function App() {
               </button>
             )}
             {canCheck && (
-              <button type="button" onClick={checkSteps} disabled={isChecking} className="btn btn-main mt-4 self-start">
-                {isChecking ? 'Checking steps' : 'Check steps'}
+              <button type="button" onClick={checkSteps} disabled={checking !== null} className={`btn mt-4 self-start ${version.cause ? '' : 'btn-main'}`}>
+                {!checking ? 'Check steps' : checking.total ? `Checked ${checking.checked} of ${checking.total}` : 'Checking steps'}
               </button>
             )}
             <div role="status">{notice && <p className="mt-4 bg-water-light p-3">{notice}</p>}</div>
@@ -309,11 +339,14 @@ export function App() {
             key={step.span.id}
             step={step}
             stepCount={version.steps.length}
-            run={openDag.run}
+            noRewind={whyNoRewind(step.span, openDag)}
             previous={step.span.origin_span_id ? byId.get(step.span.origin_span_id) ?? null : null}
+            verdict={step.role === 'origin' && version.cause ? noteFor(step, version) : null}
+            belief={version.cause?.belief[step.span.id] ?? null}
             isDevMode={isDevMode}
             onBack={() => setPane('run')}
-            onRewound={showRewind}
+            onRewind={rewind}
+            onCheckAgain={() => loadDag(openDag.run.id)}
           />
         </aside>
       )}

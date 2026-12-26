@@ -1,5 +1,5 @@
-import { DagResponse, EvaluationPhase, SpanKind, SpanResponse } from '../types/api';
-import { plural } from './format';
+import { DagResponse, EvaluationPhase, RootCauseAttribution, SpanKind, SpanResponse } from '../types/api';
+import { asPercent, plural } from './format';
 
 export type Tone = 'pass' | 'warning' | 'failure' | 'unchecked' | 'running' | 'held';
 
@@ -13,7 +13,7 @@ export interface Step {
   end: number;
   lane: number;
   tone: Tone;
-  /** `origin`: first step that did not pass. `after`: also did not pass, downstream of it. */
+  /** `origin`: the cause that replays found, or else the first step that did not pass. `after`: did not pass, downstream of it. */
   role: 'origin' | 'after' | null;
 }
 
@@ -25,6 +25,8 @@ export interface Version {
   label: string;
   steps: Step[];
   origin: Step | null;
+  /** What replays of this version showed, if any were made. */
+  cause: RootCauseAttribution | null;
   /** The step whose input was edited to make this version. */
   rewoundId: string | null;
   timing: Timing;
@@ -88,12 +90,17 @@ interface Draft {
   spans: SpanResponse[];
   parent: Map<string, string | null>;
   rewoundId: string | null;
+  /** Start and length of replayed steps on the clock of the original run. */
+  clock: Map<string, { start: number; length: number }>;
 }
 
+/** Milliseconds, with the microseconds that `Date` cuts off. Several steps can start within one millisecond. */
+const startOf = (span: SpanResponse) =>
+  span.started_at ? Date.parse(span.started_at) + Number(`0.${/\.\d{3}(\d+)/.exec(span.started_at)?.[1] ?? 0}`) : NaN;
+
 /**
- * A rewind adds new spans to the same run, tagged with a `rewind_group_id`.
- * Drawing them all together mixes several histories, so each group becomes
- * its own version: the version it was made from, with the redone steps swapped in.
+ * A replay adds new spans to the same run, tagged with a `rewind_group_id`. Each one becomes its own
+ * version: the original steps from before the restart, then the steps that really happened this time.
  */
 export function buildVersions(dag: DagResponse): Version[] {
   const byId = new Map(dag.spans.map((s) => [s.id, s]));
@@ -104,6 +111,7 @@ export function buildVersions(dag: DagResponse): Version[] {
       spans: originals,
       parent: new Map(originals.map((s) => [s.id, s.parent_span_id])),
       rewoundId: null,
+      clock: new Map(),
     },
   ];
 
@@ -112,35 +120,42 @@ export function buildVersions(dag: DagResponse): Version[] {
     if (!span.rewind_group_id) continue;
     groups.set(span.rewind_group_id, [...(groups.get(span.rewind_group_id) ?? []), span]);
   }
-
-  for (const [groupId, group] of groups) {
-    const origins = new Set(group.map((s) => s.origin_span_id));
-    const target =
-      group.find((s) => {
-        const origin = s.origin_span_id ? byId.get(s.origin_span_id) : undefined;
-        return !origin?.parent_span_id || !origins.has(origin.parent_span_id);
-      }) ?? group[0];
-    const base = drafts.find((d) => d.spans.some((s) => s.id === target.origin_span_id)) ?? drafts[0];
-
-    const replacement = new Map<string, string>();
-    const redone = group.filter((s) => {
-      if (!s.origin_span_id || !base.parent.has(s.origin_span_id)) return false;
-      replacement.set(s.origin_span_id, s.id);
-      return true;
-    });
-    const spans = [...base.spans.filter((s) => !replacement.has(s.id)), ...redone];
-    const parent = new Map<string, string | null>();
-    for (const span of spans) {
-      const before =
-        span.rewind_group_id === groupId
-          ? base.parent.get(span.origin_span_id!) ?? null
-          : base.parent.get(span.id) ?? null;
-      parent.set(span.id, before ? replacement.get(before) ?? before : null);
-    }
-    drafts.push({ id: groupId, spans, parent, rewoundId: target.id });
-  }
+  for (const [id, group] of groups) drafts.push(draftReplay(id, group, originals, byId));
 
   return drafts.map((draft, i) => layOut(draft, i === 0 ? 'Original' : `Rewind ${i}`, dag, byId));
+}
+
+function draftReplay(id: string, group: SpanResponse[], originals: SpanResponse[], byId: Map<string, SpanResponse>): Draft {
+  const rewound = group.find((s) => s.origin_span_id && s.origin_span_id === s.metadata?.replayed_from) ?? group[0];
+  const from = byId.get(rewound.origin_span_id ?? '');
+  const restart = from ? startOf(from) : NaN;
+  const replacement = new Map(group.flatMap((s) => (s.origin_span_id ? [[s.origin_span_id, s.id] as const] : [])));
+  const kept = originals.filter((s) => !replacement.has(s.id) && startOf(s) < restart);
+
+  const inGroup = new Set(group.map((s) => s.id));
+  const parentOf = (span: SpanResponse) => {
+    if (span.parent_span_id && inGroup.has(span.parent_span_id)) return span.parent_span_id;
+    const original = span.rewind_group_id ? byId.get(span.origin_span_id ?? '') : span;
+    const parent = original?.parent_span_id;
+    return parent ? replacement.get(parent) ?? parent : null;
+  };
+  const spans = [...kept, ...group];
+
+  // Calls that were already open at the restart began in the original run.
+  const open = new Set<string>();
+  const inGroupById = new Map(group.map((s) => [s.id, s]));
+  for (let s = inGroupById.get(rewound.parent_span_id ?? ''); s && !open.has(s.id); s = inGroupById.get(s.parent_span_id ?? '')) {
+    open.add(s.id);
+  }
+
+  const shift = restart - startOf(rewound);
+  const clock: Draft['clock'] = new Map();
+  for (const span of group) {
+    const origin = byId.get(span.origin_span_id ?? '');
+    const start = open.has(span.id) && origin ? startOf(origin) : startOf(span) + shift;
+    clock.set(span.id, { start, length: Math.max(0, startOf(span) + shift + span.latency_ms - start) });
+  }
+  return { id, spans, parent: new Map(spans.map((s) => [s.id, parentOf(s)])), rewoundId: rewound.id, clock };
 }
 
 function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string, SpanResponse>): Version {
@@ -160,25 +175,14 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
   }
   for (const link of links) before.get(link.to)!.push(link.from);
 
-  // Redone steps carry the clock time of the rewind, so use the time of the step they came from.
-  const firstRecorded = (span: SpanResponse): SpanResponse => {
-    let current = span;
-    for (let i = 0; current.origin_span_id && byId.has(current.origin_span_id) && i < 100; i++) {
-      current = byId.get(current.origin_span_id)!;
-    }
-    return current;
-  };
-  const startedAt = new Map(
-    draft.spans.map((s) => {
-      const iso = firstRecorded(s).started_at;
-      return [s.id, iso ? Date.parse(iso) : NaN];
-    }),
-  );
-
+  const startedAt = new Map(draft.spans.map((s) => [s.id, draft.clock.get(s.id)?.start ?? startOf(s)]));
   const measured = draft.spans.length > 0 && [...startedAt.values()].every((t) => Number.isFinite(t));
   const hasDurations = draft.spans.some((s) => s.latency_ms > 0);
   const timing: Timing = !hasDurations ? 'none' : measured ? 'measured' : 'stacked';
-  const length = (s: SpanResponse) => (timing === 'none' ? 1 : Math.max(0, s.latency_ms));
+  const length = (s: SpanResponse) => {
+    if (timing === 'none') return 1;
+    return Math.max(0, (timing === 'measured' ? draft.clock.get(s.id)?.length : undefined) ?? s.latency_ms);
+  };
 
   const start = new Map<string, number>();
   const depth = new Map<string, number>();
@@ -217,7 +221,11 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
   const steps: Step[] = ordered.map((span, i) => {
     const from = start.get(span.id)!;
     const to = from + length(span);
-    const isFree = (lane: number) => laneEnd[lane] === undefined || laneEnd[lane] <= from + 0.5;
+    // Measured times are off by a little, so a small overlap is a follow-up, unless the step also ends inside.
+    const isFree = (lane: number) => {
+      const end = laneEnd[lane];
+      return end === undefined || end <= from || (end <= from + 0.5 && end < to);
+    };
     const parent = parentOf(span.id);
     let lane = parent ? laneOf.get(parent) ?? 0 : 0;
     while (!isFree(lane)) lane++;
@@ -249,11 +257,10 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
     return false;
   };
 
-  const attributed = dag.root_cause ? stepById.get(dag.root_cause.span_id) : undefined;
-  const origin =
-    attributed && isBad(attributed.tone)
-      ? attributed
-      : steps.find((s) => isBad(s.tone) && !hasBadBefore(s.span.id)) ?? null;
+  const cause = draft.id === 'original' && dag.root_cause?.method === 'replay' ? dag.root_cause : null;
+  const attributed = stepById.get(dag.root_cause?.span_id ?? '');
+  const firstBad = attributed && isBad(attributed.tone) ? attributed : steps.find((s) => isBad(s.tone) && !hasBadBefore(s.span.id));
+  const origin = (cause ? attributed : firstBad) ?? null;
   if (origin) {
     origin.role = 'origin';
     for (const step of steps) {
@@ -266,6 +273,7 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
     label,
     steps,
     origin,
+    cause,
     rewoundId: draft.rewoundId,
     timing,
     total: steps.reduce((max, s) => Math.max(max, s.end), 0),
@@ -280,13 +288,55 @@ function listNumbers(numbers: number[]): string {
   return `Steps ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`;
 }
 
+export type NoRewind = 'replay' | 'running' | 'no agent';
+
+/** Why a step cannot be rewound now, or null if it can. */
+export function whyNoRewind(span: SpanResponse, dag: DagResponse): NoRewind | null {
+  if (span.rewind_group_id) return 'replay'; // only the recorded run can be restored
+  if (dag.run.status === 'running') return 'running';
+  return dag.can_replay ? null : 'no agent';
+}
+
+/** Draw the origin as the failure itself, or only as something to look at. */
+export function isDecisive(step: Step, version: Version): boolean {
+  return step.role === 'origin' && (version.cause ? version.cause.proven : step.tone === 'failure');
+}
+
+/** How a step went, in a few words. */
+export function noteFor(step: Step, { origin, cause }: Version): string {
+  if (step.role === 'origin' && cause) return cause.proven ? 'Decided the failure' : 'Most likely cause, not proven';
+  if (step.role === 'origin') return step.tone === 'failure' ? 'Went wrong here first' : 'First warning';
+  if (step.role === 'after') return `${TONE_LABEL[step.tone]}, after step ${origin!.number}`;
+  return TONE_LABEL[step.tone];
+}
+
 /** The answer to "what happened in this run?", in one line and one follow-up. */
 export function describeVersion(
   version: Version,
   nameOf: (span: SpanResponse) => string,
 ): { headline: string; detail: string | null } {
-  const { steps, origin } = version;
+  const { steps, origin, cause } = version;
   if (steps.length === 0) return { headline: 'No steps recorded yet', detail: 'Steps appear here once the agent sends them.' };
+
+  if (cause) {
+    const blocked =
+      cause.blocked_by &&
+      `Replays stopped at ${cause.blocked_by}, because it would change something for real. Pass a stand-in for it with simulate, then search again.`;
+    if (origin && cause.proven) {
+      return {
+        headline: `Step\u00a0${origin.number}, ${nameOf(origin.span)}, decided this failure`,
+        detail: `Proven by running the agent again ${plural(cause.replays, 'time')}.`,
+      };
+    }
+    if (origin) {
+      return {
+        headline: `Step\u00a0${origin.number}, ${nameOf(origin.span)}, is the most likely cause`,
+        detail: `It is ${asPercent(cause.confidence ?? 0)} sure after ${plural(cause.replays, 'replay')}, but not proven.${blocked ? ` ${blocked}` : ''}`,
+      };
+    }
+    if (blocked) return { headline: 'Replays could not settle this failure', detail: blocked };
+    return { headline: 'No single step decided this failure', detail: cause.explanation };
+  }
 
   if (origin) {
     const after = steps.filter((s) => s.role === 'after').map((s) => s.number);
@@ -297,6 +347,14 @@ export function describeVersion(
           ? `Went wrong at step\u00a0${origin.number}, ${nameOf(origin.span)}`
           : `Look at step\u00a0${origin.number}, ${nameOf(origin.span)}`,
       detail: `This is the earliest step that did not pass its checks, so start here.${followUp}`,
+    };
+  }
+
+  const stopped = steps.find((s) => s.span.metadata?.replay === 'stopped');
+  if (stopped) {
+    return {
+      headline: `Ran again up to step\u00a0${stopped.number}, ${nameOf(stopped.span)}`,
+      detail: 'That step would change something for real, so it was not carried out.',
     };
   }
 

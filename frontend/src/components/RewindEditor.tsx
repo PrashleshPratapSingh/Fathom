@@ -1,14 +1,14 @@
 import React, { useId, useState } from 'react';
-import { RewindResponse, SpanResponse } from '../types/api';
-import { errorText, rewindStep } from '../utils/api';
+import { SpanResponse } from '../types/api';
+import { errorText } from '../utils/api';
 import { stepName, toJson } from '../utils/format';
 
 interface RewindEditorProps {
   span: SpanResponse;
-  runId: string;
   isDevMode: boolean;
   onCancel: () => void;
-  onRewound: (result: RewindResponse) => void;
+  /** Resolves once the agent has run again. */
+  onRewind: (input: Record<string, unknown>) => Promise<void>;
 }
 
 const asText = (value: unknown) => (typeof value === 'string' ? value : toJson(value));
@@ -22,7 +22,7 @@ function parseObject(text: string): Record<string, unknown> {
 }
 
 /** Edits a step's input and rewinds the run from there. One JSON box for developers, one field per value otherwise. */
-export const RewindEditor: React.FC<RewindEditorProps> = ({ span, runId, isDevMode, onCancel, onRewound }) => {
+export const RewindEditor: React.FC<RewindEditorProps> = ({ span, isDevMode, onCancel, onRewind }) => {
   const id = useId();
   const entries = Object.entries(span.input_data ?? {});
   const [json, setJson] = useState(() => toJson(span.input_data));
@@ -64,7 +64,7 @@ export const RewindEditor: React.FC<RewindEditorProps> = ({ span, runId, isDevMo
     }
     setIsSending(true);
     try {
-      onRewound(await rewindStep(runId, span.id, input));
+      await onRewind(input);
     } catch (e) {
       setError(errorText(e));
       setIsSending(false);
@@ -75,11 +75,8 @@ export const RewindEditor: React.FC<RewindEditorProps> = ({ span, runId, isDevMo
     <form onSubmit={submit} className="border-2 border-ink p-4">
       <h3 className="font-semibold">Edit the input and rewind</h3>
       <p className="mt-1 text-small">
-        This makes a new version of the run and keeps the original.{' '}
-        {span.kind === 'llm_call'
-          ? 'The model call runs again with your input.'
-          : 'This step keeps its old output, because only model calls run again.'}{' '}
-        Later steps are copied, not run again.
+        Your agent runs again from this step with the new input. The original run stays as it is. A step that would
+        change something for real is not carried out.
       </p>
 
       <div className="mt-4 space-y-3">
@@ -120,7 +117,7 @@ export const RewindEditor: React.FC<RewindEditorProps> = ({ span, runId, isDevMo
       )}
       <div className="mt-4 flex gap-3">
         <button type="submit" disabled={isSending} className="btn btn-main">
-          {isSending ? 'Rewinding' : 'Rewind from here'}
+          {isSending ? 'Agent is running' : 'Rewind from here'}
         </button>
         <button type="button" onClick={onCancel} disabled={isSending} className="btn">
           Cancel

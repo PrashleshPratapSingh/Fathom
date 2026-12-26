@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { formatDuration, stepName } from '../utils/format';
-import { explanationOf, KIND_LABEL, Step, TONE_LABEL, Tone, Version } from '../utils/trace';
+import { explanationOf, isDecisive, KIND_LABEL, noteFor, Step, Tone, Version } from '../utils/trace';
 import { useMedia } from '../utils/useMedia';
 import { TONE_TEXT, ToneMark } from './ToneMark';
 
@@ -34,19 +34,13 @@ function tickLabel(ms: number, total: number): string {
   return `${Number((ms / 1000).toPrecision(3))} s`;
 }
 
-function noteFor(step: Step, origin: Step | null): string {
-  if (step.role === 'origin') return step.tone === 'failure' ? 'Went wrong here first' : 'First warning';
-  if (step.role === 'after') return `${TONE_LABEL[step.tone]}, after step ${origin!.number}`;
-  return TONE_LABEL[step.tone];
-}
-
 /**
  * The run as a sounding: depth is time, each step is a layer as thick as it was long,
  * and steps that overlapped sit side by side. Each layer opens out into its own row.
  */
 export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isDevMode, onSelect }) => {
   const list = useRef<HTMLOListElement>(null);
-  const { steps, origin, timing, total, lanes } = version;
+  const { steps, cause, timing, total, lanes } = version;
 
   const isNarrow = useMedia('(max-width: 767px)');
   const AXIS = isNarrow ? 46 : 52;
@@ -108,15 +102,17 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
             const top = y(step.start);
             const bottom = Math.max(y(step.end), top + 3);
             if (!isOpen(step)) {
+              // From near the top of the layer: steps are listed by start time, so these lines never cross.
+              const at = Math.min(top + 6, (top + bottom) / 2);
               return (
                 <polyline
                   key={step.span.id}
-                  points={`${from},${(top + bottom) / 2} ${edge},${(top + bottom) / 2} ${width},${(i + 0.5) * row}`}
+                  points={`${from},${at} ${edge},${at} ${width},${(i + 0.5) * row}`}
                   className="fill-none stroke-ink-soft"
                 />
               );
             }
-            const fill = step.role !== 'origin' ? 'fill-water' : step.tone === 'failure' ? 'fill-flare' : 'fill-ocher';
+            const fill = step.role !== 'origin' ? 'fill-water' : isDecisive(step, version) ? 'fill-flare' : 'fill-ocher';
             return (
               <polygon
                 key={step.span.id}
@@ -130,7 +126,8 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
             const top = y(step.start);
             const thickness = Math.max(3, y(step.end) - top);
             const x = AXIS + step.lane * laneWidth;
-            const isOutlined = step.tone === 'unchecked' || step.tone === 'held' || step.tone === 'running';
+            const isCause = step.role === 'origin' && cause !== null;
+            const isOutlined = !isCause && (step.tone === 'unchecked' || step.tone === 'held' || step.tone === 'running');
             const inset = isOutlined && thickness > 6 ? 1 : 0;
             return (
               <g key={step.span.id} onClick={() => onSelect(step.span.id)} className="cursor-pointer">
@@ -140,7 +137,7 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                   width={laneWidth - (step.role === 'origin' && step.lane === lanes - 1 ? 1 : 2) - inset * 2}
                   height={Math.max(2, thickness - 1 - inset * 2)}
                   strokeWidth={isOutlined ? 1.5 : 0}
-                  className={LAYER_FILL[step.tone]}
+                  className={isCause ? (cause.proven ? 'fill-flare' : 'fill-ocher') : LAYER_FILL[step.tone]}
                   style={step.role === 'after' && step.tone === 'failure' ? { fill: 'url(#after-origin)' } : undefined}
                 />
                 {thickness >= 18 && laneWidth >= 18 && step.role !== 'after' && (
@@ -165,7 +162,7 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
             const isOrigin = step.role === 'origin';
             const isRewound = step.span.id === version.rewoundId;
             const ground = isOrigin
-              ? step.tone === 'failure'
+              ? isDecisive(step, version)
                 ? 'bg-flare'
                 : 'bg-ocher'
               : isSelected
@@ -190,15 +187,15 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                     <span className="mt-0.5 flex min-w-0 items-center gap-2 text-small">
                       {!isOrigin && <ToneMark tone={step.tone} />}
                       <span className={`truncate ${isOrigin || isSelected ? 'font-semibold' : TONE_TEXT[step.tone]}`}>
-                        {noteFor(step, origin)}
+                        {noteFor(step, version)}
                         {isRewound && ', input edited'}
-                        {isNarrow && timing !== 'none' && `, ${formatDuration(step.span.latency_ms)}`}
+                        {isNarrow && timing !== 'none' && `, ${formatDuration(step.end - step.start)}`}
                       </span>
                     </span>
                     {excerpt && <span className="mt-0.5 block truncate text-small">{excerpt}</span>}
                   </span>
                   <span className="hidden shrink-0 text-right text-small split:block">
-                    {timing !== 'none' && <span className="block font-semibold">{formatDuration(step.span.latency_ms)}</span>}
+                    {timing !== 'none' && <span className="block font-semibold">{formatDuration(step.end - step.start)}</span>}
                     <span className="block">{KIND_LABEL[step.span.kind] ?? step.span.kind}</span>
                   </span>
                 </button>

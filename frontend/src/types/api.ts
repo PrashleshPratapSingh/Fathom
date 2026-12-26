@@ -106,8 +106,21 @@ export interface SpanLinkResponse {
 }
 
 export interface RootCauseAttribution {
-  span_id: string;
-  confidence: number;
+  /** Empty when replays showed that no single step decides the outcome. */
+  span_id: string | null;
+  /** `first_flag` is a guess from the recording; `replay` comes from running the agent again. */
+  method: 'first_flag' | 'replay';
+  proven: boolean;
+  confidence: number | null;
+  p_value: number | null;
+  /** How often the run failed when this step was done again, and when it was kept. */
+  fail_rate_redone: number | null;
+  fail_rate_kept: number | null;
+  replays: number;
+  /** A step that writes, where replays had to stop. */
+  blocked_by: string | null;
+  /** Chance of being the cause, per step. */
+  belief: Record<string, number>;
   path: string[];
   explanation: string;
 }
@@ -116,25 +129,23 @@ export interface DagResponse {
   run: RunResponse;
   spans: SpanResponse[];
   root_span_ids: string[];
+  /** An agent process is connected that can run this again. */
+  can_replay: boolean;
   links: SpanLinkResponse[];
   root_cause: RootCauseAttribution | null;
 }
 
-export interface RewindRequest {
-  span_id: string;
-  mutated_input: Record<string, any>;
-  re_execute?: boolean;
+export interface ReplayState {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  message: string | null;
+  rewind_group_id: string | null;
+  rewound_span_id: string | null;
 }
 
-export interface RewindResponse {
-  success: boolean;
-  rewind_group_id: string;
-  rewound_span_id: string;
-  downstream_re_executed: string[];
-  downstream_pending_confirmation: string[];
-  downstream_skipped: string[];
-  estimated_tokens: number;
-  status: string;
-  new_run_id: string | null;
-  message: string;
+export interface CheckProgress {
+  running: boolean;
+  checked: number;
+  total: number;
+  failed: number;
 }

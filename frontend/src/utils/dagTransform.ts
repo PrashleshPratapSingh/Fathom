@@ -1,12 +1,14 @@
 import dagre from 'dagre';
 import { Edge, MarkerType, Node } from '@xyflow/react';
-import { Step, Version } from './trace';
+import { isDecisive, noteFor, Step, Version } from './trace';
 
 const NODE_WIDTH = 260;
 const NODE_HEIGHT = 68;
 
 export interface DagNodeData extends Record<string, unknown> {
   step: Step;
+  note: string;
+  isDecisive: boolean;
   isHorizontal: boolean;
   isSelected: boolean;
   isDevMode: boolean;
@@ -61,7 +63,7 @@ export function toNodes(
     position: positions.get(step.span.id)!,
     width: NODE_WIDTH,
     height: NODE_HEIGHT,
-    data: { step, isHorizontal, isDevMode, onSelect, isSelected: step.span.id === selectedId },
+    data: { step, note: noteFor(step, version), isDecisive: isDecisive(step, version), isHorizontal, isDevMode, onSelect, isSelected: step.span.id === selectedId },
   }));
 }
 

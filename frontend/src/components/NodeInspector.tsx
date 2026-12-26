@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { EvaluationResponse, RewindResponse, RunResponse, SpanResponse } from '../types/api';
-import { formatDuration, stepName } from '../utils/format';
-import { evaluationOf, explanationOf, KIND_LABEL, Step, TONE_LABEL } from '../utils/trace';
+import { EvaluationResponse, SpanResponse } from '../types/api';
+import { asPercent, formatDuration, stepName } from '../utils/format';
+import { evaluationOf, explanationOf, KIND_LABEL, NoRewind, Step, TONE_LABEL } from '../utils/trace';
 import { Payload } from './Payload';
 import { RewindEditor } from './RewindEditor';
 import { TONE_TEXT, ToneMark } from './ToneMark';
@@ -9,13 +9,26 @@ import { TONE_TEXT, ToneMark } from './ToneMark';
 interface NodeInspectorProps {
   step: Step;
   stepCount: number;
-  run: RunResponse;
+  noRewind: NoRewind | null;
   /** The step this one was rewound from, if any. */
   previous: SpanResponse | null;
+  /** What replays showed about this step, if they point at it. */
+  verdict: string | null;
+  /** Chance that this step caused the failure, once replays tested it. */
+  belief: number | null;
   isDevMode: boolean;
   onBack: () => void;
-  onRewound: (result: RewindResponse) => void;
+  onRewind: (spanId: string, input: Record<string, unknown>) => Promise<void>;
+  /** Looks again whether the agent is connected. */
+  onCheckAgain: () => void;
 }
+
+/** What a replay did with a step, where that is not simply running it. */
+const REPLAY_NOTE: Record<string, string> = {
+  simulated: 'A stand-in answered here, because this step would change something for real.',
+  reused: 'The agent made the same call as before, so the recorded answer was used. It was not sent again.',
+  stopped: 'The replay stopped here, because this step would change something for real.',
+};
 
 const VERDICT = { pass: 'pass', warning: 'warning', failure: 'failure', error: 'unchecked' } as const;
 
@@ -85,7 +98,7 @@ const Checks: React.FC<{ span: SpanResponse }> = ({ span }) => {
         )}
         {judge && (
           <Check name="Review" evaluation={judge}>
-            {judgeModel?.includes('heuristic')
+            {judgeModel && /heuristic|built-in rules/.test(judgeModel)
               ? 'Judged by built-in rules. No model was called.'
               : judgeModel
                 ? `Judged by ${judgeModel}.`
@@ -101,11 +114,14 @@ const Checks: React.FC<{ span: SpanResponse }> = ({ span }) => {
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
   step,
   stepCount,
-  run,
+  noRewind,
   previous,
+  verdict,
+  belief,
   isDevMode,
   onBack,
-  onRewound,
+  onRewind,
+  onCheckAgain,
 }) => {
   const { span, tone } = step;
   const [isEditing, setIsEditing] = useState(false);
@@ -114,18 +130,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const explanation = explanationOf(span);
   const reasoning: string | undefined = judge?.details?.reasoning;
   const suggestedFix: string | undefined = judge?.details?.suggested_fix;
-  const isRunOpen = run.status === 'running';
-  const isSimulated =
-    Boolean(span.origin_span_id) && String(span.output_data?.result ?? '').startsWith('Re-executed output generated for:');
+  const replayNote = REPLAY_NOTE[span.metadata?.replay];
+  const canRewind = noRewind === null;
 
   const facts: [string, string][] = [
     ['Kind', KIND_LABEL[span.kind] ?? span.kind],
     ['Took', span.latency_ms > 0 ? formatDuration(span.latency_ms) : 'Not recorded'],
     ...(span.token_count > 0 ? ([['Tokens', span.token_count.toLocaleString()]] as [string, string][]) : []),
     ...(span.model_name ? ([['Model', span.model_name]] as [string, string][]) : []),
+    ...(belief !== null ? ([['Chance of being the cause', asPercent(belief)]] as [string, string][]) : []),
   ];
 
-  const editButton = !isRunOpen && (
+  const editButton = canRewind && (
     <button type="button" onClick={() => setIsEditing(true)} className="link">
       Edit and rewind
     </button>
@@ -141,24 +157,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           Step {step.number} of {stepCount}
         </p>
         <h2 className="break-words text-title font-bold">{stepName(span.name, isDevMode)}</h2>
+        {verdict && <p className="mt-2 font-semibold">{verdict}</p>}
         <p className={`mt-2 flex items-center gap-2 font-semibold ${TONE_TEXT[tone]}`}>
           <ToneMark tone={tone} />
           {TONE_LABEL[tone]}
-          {step.role === 'origin' && tone === 'failure' && ', and the first to go wrong'}
+          {step.role === 'origin' && tone === 'failure' && belief === null && ', and the first to go wrong'}
         </p>
-        {tone === 'held' ? (
-          <p className="mt-3">
-            {span.status === 'pending'
-              ? 'This step may change something outside the agent, so the rewind did not run it.'
-              : `This step was ${span.status}.`}
-          </p>
+        {replayNote ? (
+          <p className="mt-3 max-w-[65ch] bg-ocher-light p-3">{replayNote}</p>
+        ) : tone === 'held' ? (
+          <p className="mt-3">This step was {span.status}.</p>
         ) : (
           explanation && <p className="mt-3 max-w-[65ch] break-words">{explanation}</p>
-        )}
-        {isSimulated && (
-          <p className="mt-3 bg-ocher-light p-3 text-small">
-            This output is a placeholder. No model answered, because the server has no API key or the call failed.
-          </p>
         )}
       </header>
 
@@ -172,21 +182,36 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       {isEditing ? (
         <RewindEditor
           span={span}
-          runId={run.id}
           isDevMode={isDevMode}
           onCancel={() => setIsEditing(false)}
-          onRewound={onRewound}
+          onRewind={(input) => onRewind(span.id, input)}
         />
       ) : (
         !isDevMode &&
-        !isRunOpen && (
+        canRewind && (
           <button type="button" onClick={() => setIsEditing(true)} className="btn">
             Edit the input and rewind
           </button>
         )
       )}
-      {isRunOpen && (
+      {noRewind === 'no agent' && !isEditing && (
+        <div className="max-w-[65ch] bg-water-light p-3 text-small">
+          <p>To rewind this run, its agent must be running. Right now it is not connected.</p>
+          {isDevMode && (
+            <p className="mt-1">
+              Keep it running with <code className="font-code">serve_replays(client, recordings)</code>.
+            </p>
+          )}
+          <button type="button" onClick={onCheckAgain} className="link mt-2">
+            Check again
+          </button>
+        </div>
+      )}
+      {noRewind === 'running' && (
         <p className="text-small text-ink-soft">You can rewind this step once the run is marked finished.</p>
+      )}
+      {noRewind === 'replay' && (
+        <p className="text-small text-ink-soft">To try another input, open this step in the original version.</p>
       )}
 
       {isDevMode && (

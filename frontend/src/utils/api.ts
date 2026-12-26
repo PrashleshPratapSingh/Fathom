@@ -1,18 +1,60 @@
 import axios from 'axios';
-import { DagResponse, RewindResponse, RunResponse } from '../types/api';
+import { CheckProgress, DagResponse, ReplayState, RunResponse } from '../types/api';
 
 const http = axios.create({ baseURL: '/api/v1' });
+
+const KEY = 'fathom.key';
+
+/** Sends the access key from now on, and remembers it on this device. */
+export function setAccessKey(key: string) {
+  http.defaults.headers.common.Authorization = `Bearer ${key}`;
+  try {
+    localStorage.setItem(KEY, key);
+  } catch {
+    // Private windows can refuse storage; the key then lasts for this visit.
+  }
+}
+
+try {
+  const stored = localStorage.getItem(KEY);
+  if (stored) http.defaults.headers.common.Authorization = `Bearer ${stored}`;
+} catch {
+  // Without storage the server asks for the key again.
+}
+
+export const isLocked = (error: unknown) => axios.isAxiosError(error) && error.response?.status === 401;
 
 export const getRuns = () => http.get<RunResponse[]>('/runs').then((r) => r.data);
 
 export const getDag = (runId: string) => http.get<DagResponse>(`/runs/${runId}/dag`).then((r) => r.data);
 
-export const checkRun = (runId: string) => http.post(`/runs/${runId}/evaluate`).then(() => undefined);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const rewindStep = (runId: string, spanId: string, input: Record<string, unknown>) =>
-  http
-    .post<RewindResponse>(`/runs/${runId}/rewind`, { span_id: spanId, mutated_input: input, re_execute: true })
-    .then((r) => r.data);
+/** Checks all steps of a run, calling `onProgress` until every result is in. */
+export async function checkRun(runId: string, onProgress: (progress: CheckProgress) => void): Promise<CheckProgress> {
+  let { data: progress } = await http.post<CheckProgress>(`/runs/${runId}/evaluate`);
+  while (progress.running) {
+    onProgress(progress);
+    await pause(700);
+    progress = (await http.get<CheckProgress>(`/runs/${runId}/evaluate`)).data;
+  }
+  return progress;
+}
+
+const REPLAY_LIMIT_MS = 10 * 60_000;
+
+/** Asks the agent to run again from a step on, and waits until it has. */
+export async function rewindStep(runId: string, spanId: string, input: Record<string, unknown>): Promise<ReplayState> {
+  let { data: replay } = await http.post<ReplayState>(`/runs/${runId}/rewind`, { span_id: spanId, mutated_input: input });
+  const giveUpAt = Date.now() + REPLAY_LIMIT_MS;
+  while (replay.status === 'queued' || replay.status === 'running') {
+    if (Date.now() > giveUpAt) throw new Error('The agent is still running. Refresh later to see the new version.');
+    await pause(500);
+    replay = (await http.get<ReplayState>(`/replays/${replay.id}`)).data;
+  }
+  if (replay.status === 'failed') throw new Error(replay.message ?? 'The agent could not run again.');
+  return replay;
+}
 
 export function errorText(error: unknown): string {
   if (axios.isAxiosError(error)) {
