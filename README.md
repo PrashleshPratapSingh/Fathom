@@ -44,7 +44,7 @@ You need Python 3.10 or newer, and Docker for the web UI. No API key: the demo a
 ```bash
 git clone https://github.com/abhishektiwari8626-ctrl/Fathom.git
 cd Fathom
-docker compose up --build --detach      # API and web UI on http://localhost:8000
+docker compose up --build --wait        # API and web UI on http://localhost:8000
 pip install -e .
 python -m agents.trip_planner --serve   # a small agent that sometimes books a full hotel
 ```

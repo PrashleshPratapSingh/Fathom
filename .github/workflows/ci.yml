@@ -90,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build --detach --wait --wait-timeout 180
-      - run: curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8000/api/v1/health
+      - run: curl --fail http://localhost:8000/api/v1/health
       - run: pip install -e . && python -m agents.trip_planner
       - if: failure()
         run: docker compose logs

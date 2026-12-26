@@ -1,5 +1,7 @@
 """The first thing a newcomer runs must work, find the right step and report it."""
 
+from functools import partial
+
 from agents import trip_planner
 from agents.trip_planner import TripPlanner, failed, investigate
 from fathom_sdk import record
@@ -26,8 +28,8 @@ def test_every_run_the_demo_shows_can_be_rewound(client, backend, monkeypatch):
     served = []
     monkeypatch.setattr(trip_planner, "serve_replays", lambda client, recordings, **options: served.extend(recordings))
     monkeypatch.setattr("sys.argv", ["trip_planner", "--serve", "--endpoint", backend.url])
-    trip_planner.random.seed(3)  # some trips succeed before one fails
+    monkeypatch.setattr(trip_planner, "investigate", partial(investigate, seed=0))  # three trips succeed before one fails
     trip_planner.main()
     shown = {run["id"] for run in backend.posts_to("/traces/runs")}
-    assert len(shown) > 1
+    assert len(shown) == 4
     assert {str(recording.run_id) for recording in served} == shown
