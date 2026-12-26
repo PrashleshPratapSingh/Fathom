@@ -1,3 +1,5 @@
+> Kept as history. For how Fathom works now, read [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Fathom Implementation Notes & Development Journal
 
 **Branch:** `feat/abhishek/features-update`  

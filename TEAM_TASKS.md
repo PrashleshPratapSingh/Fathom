@@ -1,3 +1,5 @@
+> Kept as history. For how Fathom works now, read [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Team Task Assignments
 
 > **Before you start anything**, read [ARCHITECTURE.md](./ARCHITECTURE.md) fully. Every schema, enum, API shape, and contract is defined there. If your code doesn't match that file, it's wrong.

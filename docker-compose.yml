@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: fathom
       POSTGRES_DB: fathom
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - fathom_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,6 +15,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  fathom:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://fathom:fathom@postgres:5432/fathom
+      # Set a key before you let other machines reach this server.
+      FATHOM_API_KEY: ${FATHOM_API_KEY:-}
+      JUDGE_LLM_API_KEY: ${JUDGE_LLM_API_KEY:-}
+      JUDGE_LLM_MODEL: ${JUDGE_LLM_MODEL:-gpt-4o-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   fathom_pgdata:

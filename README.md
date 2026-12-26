@@ -1,0 +1,271 @@
+<div align="center">
+
+# Fathom
+
+**Find the step that made your AI agent fail, with proof instead of a guess.**
+
+[![CI](https://github.com/abhishektiwari8626-ctrl/Fathom/actions/workflows/ci.yml/badge.svg)](https://github.com/abhishektiwari8626-ctrl/Fathom/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[What it is](#what-is-fathom) · [Quick start](#quick-start) · [Your own agent](#use-it-on-your-own-agent) · [How it works](#how-it-works) · [Results](#results) · [Limits](#limits)
+
+</div>
+
+![A failed run in Fathom: the step that decided the failure, and the replays that prove it](docs/screenshot.png)
+
+## What is Fathom
+
+An AI agent works in many steps: it reads a request, calls a model, uses tools, and acts. When the final result is wrong, the
+step that shows the problem is often not the step that caused it. A booking fails at step 6 because the model picked a full hotel at step 4.
+
+Tracing tools show you all the steps and leave the guessing to you, or ask a second LLM for its opinion. Fathom is a
+debugger that **runs your agent again** from different steps and measures how the outcome changes. It then tells you:
+
+- **which step decided the failure**, with the numbers behind it,
+- **or that no single step did**, so you should change the prompt or the code instead,
+- **and whether your fix really works**, tested the same way.
+
+### What you can use it for
+
+| You have | Fathom gives you |
+|---|---|
+| An agent that fails sometimes, and nobody knows why | `find_cause`: the step that decided it, tested on fresh replays |
+| A new prompt, model or code change that "looks better" | `prove_fix`: failure rates with and without the change, and whether the gap could be luck |
+| A bug that must not come back | `fail_rate`: the recorded failure as an ordinary test in CI |
+| A question like "what if step 3 had got other input?" | A web UI where you edit a step's input and rewind the run from there |
+
+It is a Python library with a web UI. You can use the library alone, without a server. Everything runs on your own machine.
+
+## Quick start
+
+You need Python 3.10 or newer, and Docker for the web UI. No API key: the demo agent uses a stand-in for the model.
+
+```bash
+git clone https://github.com/abhishektiwari8626-ctrl/Fathom.git
+cd Fathom
+docker compose up --build --detach      # API and web UI on http://localhost:8000
+pip install -e .
+python -m agents.trip_planner --serve   # a small agent that sometimes books a full hotel
+```
+
+Open the link it prints. You see the failed run, the step that decided it, and the replays that prove it. Choose a step, press
+**Edit and rewind**, and the agent on your machine really runs again with your input. Rewinding works for as long as the demo
+keeps running; after that the runs can still be read.
+
+## Use it on your own agent
+
+Mark the steps you want to tell apart with `@fathom_trace`, and say in code what counts as a failure. This example is
+complete and needs no server:
+
+```python
+import random
+from fathom_sdk import FathomClient, fathom_trace, find_cause, record
+
+client = FathomClient(enabled=False)  # use FathomClient() to see your runs in the web UI
+
+@fathom_trace(client=client, kind="llm_call")
+def pick_tool(question):
+    return random.choice(["calculator", "search"])  # your model call goes here
+
+@fathom_trace(client=client, kind="tool_call", side_effects="read")
+def use_tool(tool, question):
+    return "42" if tool == "calculator" else "nothing found"
+
+@fathom_trace(client=client, kind="llm_call")
+def write_answer(result):
+    return f"The answer is {result}."
+
+def agent(question):
+    return write_answer(use_tool(pick_tool(question), question))
+
+def failed(run):
+    return run.result != "The answer is 42."
+
+recording = record(agent, "What is 6 times 7?")
+while not failed(recording):  # it fails about half the time; keep a failed run
+    recording = record(agent, "What is 6 times 7?")
+
+print(find_cause(recording, failed).explanation)
+```
+
+It prints something like this:
+
+```text
+Doing 'pick_tool' (steps[0]) again, the run failed 5 of 13 times. Keeping it and redoing only what
+follows, it failed 13 of 13 times. So this step decided the failure.
+```
+
+Async agents work the same way with `record_async`, `find_cause_async` and `prove_fix_async`.
+
+### Steps that change something
+
+Mark a step that sends, pays or books with `side_effects="write"`. A replay **never carries it out**. If it is called exactly as
+before, it returns the recorded result. Otherwise the replay uses a stand-in that you give, or stops:
+
+```python
+find_cause(recording, failed, simulate={"book_hotel": lambda hotel: "booked"})
+```
+
+### Test a fix
+
+```python
+from fathom_sdk import Change, prove_fix
+
+prove_fix(recording, failed, agent=new_agent)                                      # a new version of the agent
+prove_fix(recording, failed, step=3, change=Change(input={"prompt": new_prompt}))  # or other input for one step
+```
+
+```text
+Without the fix, the case failed 10 of 10 times. With it, 0 of 10 times. So the fix works.
+```
+
+### Keep the failure as a test
+
+```python
+from fathom_sdk import Recording, fail_rate
+
+recording.save("cases/wrong_tool.json")  # holds real inputs and outputs: check before you commit it
+
+def test_wrong_tool():  # passes once the agent is fixed
+    recording = Recording.load("cases/wrong_tool.json", agent)
+    assert fail_rate(recording, failed) <= 0.2
+```
+
+### Rewind your own runs in the web UI
+
+Use `FathomClient()`, and keep the program running with `serve_replays(client, [recording])`.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Record<br/>one failed run] --> B[Replay<br/>from different steps]
+    B --> C[Search<br/>for the step]
+    C --> D[Prove<br/>on fresh replays]
+    D --> E[Fix<br/>and test the fix]
+    E --> F[Lock<br/>as a regression test]
+```
+
+1. **Record.** Your agent runs once, and Fathom keeps what each step returned.
+2. **Replay.** To replay from step *k*, your own code runs again. Steps before *k* return their recorded results without calling
+   the model. From *k* on, everything is live.
+3. **Search.** Redoing the decisive step, or anything before it, gives the run a new chance. Redoing only what comes later does
+   not. So the failure rate jumps right after the decisive step. Agents are random, so every replay is a noisy look at that jump.
+   A Bayesian search picks the replay that teaches the most per model call, and "no single step" is a possible answer.
+4. **Prove.** Fresh replays compare "redo this step" with "keep it, redo the rest" in an exact test. A step that makes no
+   difference is called proven at most 5% of the time, whatever the search believed.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains every part. The statistics are in the draft paper, [paper/fathom.tex](paper/fathom.tex).
+
+## Results
+
+**On a real model.** 40 failed runs of a refund agent on Qwen3-4B: in 20 the model went wrong by itself, in 20 we planted one
+wrong reply. We replayed every model step 20 times to learn the right answer, then let each method search.
+
+| | LLM judge | Binary search | Screen and bisect | Fathom |
+|---|---|---|---|---|
+| Finds the decisive step (18 runs) | 33% | 95% | **97%** | 94% |
+| Says "no single step" when there is none (17 runs) | 0% | 0% | **97%** | 82% |
+| Replays per search | 0 | **24** | 67 | 51 |
+
+What this shows, good and bad:
+
+- Replaying beats asking a model for its opinion by far. The judge here is the same small model.
+- Fathom needs fewer replays than "screen and bisect", our version of the schedule from
+  [Shen et al.](https://arxiv.org/abs/2610.17633). Binary search is cheaper still, but always blames some step.
+- When no step is to blame, Fathom still names one in 18% of searches, almost always marked as not proven.
+- In 17 of the model's own 20 failures no single step was to blame: it repeats the same mistake. All 18 decisive steps were
+  planted ones. For such an agent, `prove_fix` matters more than `find_cause`.
+- `prove_fix` also says no. A prompt change that looked right to us left the failure rate where it was, 91% before and 92% after,
+  and was not called a fix in any of the 18 failed cases we tried it on.
+
+This is one task and one small model.
+
+<details>
+<summary><b>Simulated failures, where we choose the right answer</b></summary>
+
+<br/>
+
+20 steps, 500 runs per row. Each cell: how often the answer was right, and how many replays it took.
+
+| What happens when the decisive step is redone | Binary search | Screen and bisect | Fathom |
+|---|---|---|---|
+| The run nearly always succeeds | 100%, 35 | 100%, 122 | 100%, **29** |
+| It succeeds half the time | 99%, **35** | 81%, 139 | **100%**, 72 |
+| It succeeds 1 in 5 times | **66%**, 35 | 12%, 100 | 49%, 98 |
+| It nearly always succeeds, but later luck also saves 1 in 5 | 6%, 38 | **99%**, 149 | 97%, 50 |
+| No single step: three share the damage | **87%**, 35 | 81%, 174 | 86%, 93 |
+| No step at all: the mistake is always repeated | 0%, 32 | 100%, 56 | 100%, **45** |
+
+Fewer than 1% of searches in any row ended in a proof for a step that makes no difference. These failures partly follow the
+assumptions of our own search, which favours it.
+
+</details>
+
+Full tables: [real model](benchmarks/results/real.md), [simulation](benchmarks/results/simulated.md). Run the simulation yourself with
+`pip install -e ".[dev]"` and `python -m benchmarks.simulate`.
+
+## Limits
+
+- You must be able to tell a bad outcome from a good one in code: `failed(run)`.
+- Your agent must be able to run again, on your machine or in a test environment. A log alone cannot be replayed.
+- Replays cost model calls: at most 100 replays per search by default, set with `budget`. They run one after another, so a search
+  on a slow model takes minutes.
+- A "step" includes the untraced code up to the next traced step.
+- asyncio tasks, threads and `ThreadPoolExecutor` are followed. Other processes, other pools and other event loops such as
+  uvloop are not: a write in another process would really happen.
+- An agent object gets a fresh copy for every replay. State in global variables is not reset.
+- A traced function that yields is read to its end while recording, before your agent gets the first piece.
+- If the model cannot be reached during a replay, Fathom tries again and then gives up with an error. It never counts an
+  outage as a failure of your agent.
+
+## Settings and security
+
+| Variable | What it does |
+|---|---|
+| `FATHOM_API_KEY` | Access key. Set the same value for the server and for your agent |
+| `JUDGE_LLM_API_KEY`, `JUDGE_LLM_MODEL` | Optional: a model that comments on each step. Without it, only built-in rules are used |
+| `OPENAI_BASE_URL` | Optional: use a local or other OpenAI-compatible server for that model |
+
+Copy [.env.example](.env.example) to `.env` and fill in what you need. `.env` is ignored by git; never commit keys.
+
+> [!IMPORTANT]
+> `docker compose` opens the server to your own machine only. Set `FATHOM_API_KEY` before you let others reach it: without a
+> key, anyone who can open the page can read your runs and rerun your agents. Arguments whose names look like secrets are
+> hidden before they leave your agent, but prompts and outputs are stored as they are.
+
+## Project layout
+
+```text
+fathom_sdk/    the Python library: record, replay, find_cause, prove_fix
+backend/       FastAPI server and PostgreSQL storage
+frontend/      web UI in React and TypeScript
+agents/        two example agents: a trip planner, and a refund desk for a real model
+benchmarks/    the experiments behind the results, with their data
+paper/         draft of the paper
+tests/         tests of the library, the agents and the benchmarks
+```
+
+## Development
+
+```bash
+pip install -e ".[dev]" && pytest                         # library, agents, benchmarks
+cd backend && pip install -r requirements.txt && pytest   # needs TEST_DATABASE_URL, a database ending in _test
+cd frontend && npm ci && npm test && npm run dev          # web UI on http://localhost:5173
+```
+
+To run the refund agent on a real model, start any OpenAI-compatible server, `pip install -e ".[agents]"`, and run
+`python -m agents.refund_desk --base-url <url>`.
+
+### What comes next
+
+- One-line setup for OpenAI and LangChain agents, without decorators
+- Replays in parallel, with a time limit
+- Results on more models and on agents written by others
+
+Bug reports and pull requests are welcome.
+
+## License
+
+[MIT](LICENSE)
