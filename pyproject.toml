@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fathom-sdk"
+version = "0.2.0"
+description = "Record an AI agent, replay it from any step, and prove which step made it fail."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+keywords = ["ai-agents", "llm", "tracing", "debugging", "replay", "root-cause"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Debuggers",
+]
+
+[project.urls]
+Repository = "https://github.com/abhishektiwari8626-ctrl/Fathom"
+
+[project.optional-dependencies]
+agents = ["openai>=1.40"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "numpy", "openai>=1.40"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["fathom_sdk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["fathom_sdk", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/sdk", "tests/tools", "tests/agents", "tests/benchmarks"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

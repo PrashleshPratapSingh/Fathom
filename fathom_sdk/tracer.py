@@ -1,91 +1,31 @@
-"""The @fathom_trace decorator — core of the Fathom SDK.
+"""The `@fathom_trace` decorator: records one function call as one span.
 
-Automatically captures function inputs, outputs, execution time, errors,
-and parent-child relationships across nested function calls.
-
-Supports both sync and async functions.
-
-Usage:
-    from fathom_sdk import FathomClient, fathom_trace
-
-    client = FathomClient(endpoint="http://localhost:8000/api/v1")
-    client.start()
-
-    @fathom_trace(client=client, kind="tool_call")
-    def web_search(query: str) -> dict:
-        return {"results": [...]}
+    @fathom_trace(client=client, kind="tool_call", side_effects="read")
+    def web_search(query: str) -> dict: ...
 
     @fathom_trace(client=client, kind="llm_call", model="gpt-4o")
-    async def summarize(text: str) -> str:
-        return "summary..."
+    async def summarize(text: str) -> str: ...
 
-    # Nested calls automatically form parent → child spans
-    @fathom_trace(client=client, kind="processing", name="pipeline")
-    def run_pipeline():
-        results = web_search("AI news")      # child of pipeline
-        summary = summarize(results)          # child of pipeline
-        return summary
+Works on sync and async functions, and on both kinds of generators.
+Calls made inside a traced call become its children.
 """
 
+import asyncio
 import functools
 import inspect
-import logging
 import time
 import traceback
 from uuid import uuid4
 
+from fathom_sdk import clock
 from fathom_sdk.client import FathomClient
-from fathom_sdk.context import current_run_id, current_span_id
+from fathom_sdk.context import current_run_id, current_session, current_span_id
+from fathom_sdk.replay import ReplayCall
+from fathom_sdk.serialize import scrub_text, to_jsonable
+from fathom_sdk.streams import drain, drain_async, pass_on, pass_on_async
 from fathom_sdk.types import SpanData
 
-logger = logging.getLogger("fathom_sdk")
-
-
-def _safe_serialize(obj, max_depth: int = 5, _depth: int = 0):
-    """Convert any object to a JSON-safe representation. Never raises."""
-    if _depth > max_depth:
-        return str(obj)
-
-    if obj is None or isinstance(obj, (bool, int, float)):
-        return obj
-
-    if isinstance(obj, str):
-        return obj[:10_000] + "... [truncated]" if len(obj) > 10_000 else obj
-
-    if isinstance(obj, bytes):
-        return f"<bytes len={len(obj)}>"
-
-    if isinstance(obj, dict):
-        return {str(k): _safe_serialize(v, max_depth, _depth + 1) for k, v in obj.items()}
-
-    if isinstance(obj, (list, tuple, set)):
-        return [_safe_serialize(item, max_depth, _depth + 1) for item in obj]
-
-    if hasattr(obj, "__dict__"):
-        try:
-            return {k: _safe_serialize(v, max_depth, _depth + 1) for k, v in obj.__dict__.items() if not k.startswith("_")}
-        except Exception:
-            return str(obj)
-
-    try:
-        return str(obj)
-    except Exception:
-        return "<unserializable>"
-
-
-def _capture_inputs(func, args, kwargs) -> dict:
-    """Capture function arguments as a JSON-safe dict."""
-    try:
-        sig = inspect.signature(func)
-        bound = sig.bind(*args, **kwargs)
-        bound.apply_defaults()
-        return {k: _safe_serialize(v) for k, v in bound.arguments.items()}
-    except Exception:
-        # Fallback: just capture positional and keyword args
-        return {
-            "args": [_safe_serialize(a) for a in args],
-            "kwargs": {k: _safe_serialize(v) for k, v in kwargs.items()},
-        }
+_DEFAULT_SIDE_EFFECTS = {"retrieval": "read", "processing": "none", "llm_call": "none", "agent_decision": "none"}
 
 
 def fathom_trace(
@@ -97,189 +37,218 @@ def fathom_trace(
     side_effects: str | None = None,
     llm_request: dict | None = None,
 ):
-    """Decorator that traces a function execution as a Fathom span.
+    """Trace a function.
 
     Args:
-        client: The FathomClient instance to buffer spans to.
-        kind: Span kind — "llm_call", "tool_call", "retrieval", "processing", "agent_decision".
-        name: Override for the span name. Defaults to the function name.
-        model: Model name for LLM calls (e.g., "gpt-4o").
-        metadata: Extra metadata to attach to the span.
-        side_effects: Side effects category: "none", "read", "write", "unknown".
-        llm_request: Full LLM request params for replay (Section 13.2 R1, 16.1).
-
-    Returns:
-        A decorator that wraps the target function.
+        client: Where spans are sent.
+        kind: "llm_call", "tool_call", "retrieval", "processing" or "agent_decision".
+        name: Span name. Defaults to the function name.
+        model: Model name for LLM calls. Read from the response when it reports one.
+        metadata: Extra data stored with every span.
+        side_effects: "none", "read", "write" or "unknown". Decides what may be re-run safely.
+        llm_request: Full request parameters, if they differ from the function arguments.
     """
-    from datetime import datetime, timezone
-
-    # Infer default side_effects if not specified
-    eff = side_effects
-    if eff is None:
-        if kind == "retrieval":
-            eff = "read"
-        elif kind == "processing":
-            eff = "none"
-        else:
-            eff = "unknown"
 
     def decorator(func):
-        span_name = name or func.__name__
+        wrapper = wrap(func)
+        wrapper.fathom_wrap = decorator  # to wrap the same method of a copied agent
+        return wrapper
+
+    def wrap(func):
+        step = _Step(func, client, kind, name, model, metadata, side_effects, llm_request)
+
+        if inspect.isasyncgenfunction(func):
+
+            @functools.wraps(func)
+            async def async_stream(*args, **kwargs):
+                call = _observe(step, args, kwargs)
+                if not call.session:
+                    pieces = pass_on_async(call)
+                    try:
+                        async for piece in pieces:
+                            yield piece
+                    finally:
+                        await pieces.aclose()
+                    return
+                with call:
+                    if not call.done:
+                        call.result = await drain_async(call.function(*call.args, **call.kwargs), step.name)
+                for piece in call.result:
+                    yield piece
+
+            return async_stream
+
+        if inspect.isgeneratorfunction(func):
+
+            @functools.wraps(func)
+            def stream(*args, **kwargs):
+                call = _observe(step, args, kwargs)
+                if not call.session:
+                    return (yield from pass_on(call))
+                with call:
+                    if not call.done:
+                        call.result = drain(call.function(*call.args, **call.kwargs), step.name)
+                yield from call.result
+
+            return stream
 
         if inspect.iscoroutinefunction(func):
-            # ─── ASYNC version ───
+
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
-                span_id = uuid4()
-                parent_id = current_span_id.get()
-                run_id = current_run_id.get()
-
-                token = current_span_id.set(span_id)
-                input_data = _capture_inputs(func, args, kwargs)
-                started_at = datetime.now(timezone.utc)
-                start_time = time.perf_counter()
-
-                # Capture request for LLM replay
-                request_payload = llm_request
-                if kind == "llm_call" and request_payload is None:
-                    request_payload = {
-                        "model": model or "gpt-4o-mini",
-                        "input": input_data,
-                    }
-
-                try:
-                    result = await func(*args, **kwargs)
-                    elapsed_ms = (time.perf_counter() - start_time) * 1000
-                    ended_at = datetime.now(timezone.utc)
-
-                    span = SpanData(
-                        id=span_id,
-                        run_id=run_id,
-                        parent_span_id=parent_id,
-                        name=span_name,
-                        kind=kind,
-                        status="completed",
-                        input_data=input_data,
-                        output_data=_safe_serialize(result),
-                        latency_ms=round(elapsed_ms, 2),
-                        model_name=model,
-                        metadata=metadata or {},
-                        started_at=started_at,
-                        ended_at=ended_at,
-                        side_effects=eff,
-                        llm_request=request_payload,
-                    )
-                    client.buffer_span(span)
-                    logger.debug("Traced (async) %s [%.1fms]", span_name, elapsed_ms)
-                    return result
-
-                except BaseException as e:
-                    elapsed_ms = (time.perf_counter() - start_time) * 1000
-                    ended_at = datetime.now(timezone.utc)
-                    status_val = "cancelled" if isinstance(e, (asyncio.CancelledError, KeyboardInterrupt)) else "failed"
-
-                    span = SpanData(
-                        id=span_id,
-                        run_id=run_id,
-                        parent_span_id=parent_id,
-                        name=span_name,
-                        kind=kind,
-                        status=status_val,
-                        input_data=input_data,
-                        error_message=traceback.format_exc(),
-                        latency_ms=round(elapsed_ms, 2),
-                        model_name=model,
-                        metadata=metadata or {},
-                        started_at=started_at,
-                        ended_at=ended_at,
-                        side_effects=eff,
-                        llm_request=request_payload,
-                    )
-                    client.buffer_span(span)
-                    logger.debug("Traced (async, %s) %s [%.1fms]", status_val, span_name, elapsed_ms)
-                    raise  # Transparently re-raise
-
-                finally:
-                    current_span_id.reset(token)
+                with _observe(step, args, kwargs) as call:
+                    if not call.done:
+                        result = call.function(*call.args, **call.kwargs)
+                        call.result = await result if inspect.isawaitable(result) else result
+                return call.result
 
             return async_wrapper
 
-        else:
-            # ─── SYNC version ───
-            @functools.wraps(func)
-            def sync_wrapper(*args, **kwargs):
-                span_id = uuid4()
-                parent_id = current_span_id.get()
-                run_id = current_run_id.get()
+        @functools.wraps(func)
+        def sync_wrapper(*args, **kwargs):
+            with _observe(step, args, kwargs) as call:
+                if not call.done:
+                    call.result = call.function(*call.args, **call.kwargs)
+            return call.result
 
-                token = current_span_id.set(span_id)
-                input_data = _capture_inputs(func, args, kwargs)
-                started_at = datetime.now(timezone.utc)
-                start_time = time.perf_counter()
-
-                request_payload = llm_request
-                if kind == "llm_call" and request_payload is None:
-                    request_payload = {
-                        "model": model or "gpt-4o-mini",
-                        "input": input_data,
-                    }
-
-                try:
-                    result = func(*args, **kwargs)
-                    elapsed_ms = (time.perf_counter() - start_time) * 1000
-                    ended_at = datetime.now(timezone.utc)
-
-                    span = SpanData(
-                        id=span_id,
-                        run_id=run_id,
-                        parent_span_id=parent_id,
-                        name=span_name,
-                        kind=kind,
-                        status="completed",
-                        input_data=input_data,
-                        output_data=_safe_serialize(result),
-                        latency_ms=round(elapsed_ms, 2),
-                        model_name=model,
-                        metadata=metadata or {},
-                        started_at=started_at,
-                        ended_at=ended_at,
-                        side_effects=eff,
-                        llm_request=request_payload,
-                    )
-                    client.buffer_span(span)
-                    logger.debug("Traced (sync) %s [%.1fms]", span_name, elapsed_ms)
-                    return result
-
-                except BaseException as e:
-                    elapsed_ms = (time.perf_counter() - start_time) * 1000
-                    ended_at = datetime.now(timezone.utc)
-                    status_val = "cancelled" if isinstance(e, KeyboardInterrupt) else "failed"
-
-                    span = SpanData(
-                        id=span_id,
-                        run_id=run_id,
-                        parent_span_id=parent_id,
-                        name=span_name,
-                        kind=kind,
-                        status=status_val,
-                        input_data=input_data,
-                        error_message=traceback.format_exc(),
-                        latency_ms=round(elapsed_ms, 2),
-                        model_name=model,
-                        metadata=metadata or {},
-                        started_at=started_at,
-                        ended_at=ended_at,
-                        side_effects=eff,
-                        llm_request=request_payload,
-                    )
-                    client.buffer_span(span)
-                    logger.debug("Traced (sync, %s) %s [%.1fms]", status_val, span_name, elapsed_ms)
-                    raise  # Transparently re-raise
-
-                finally:
-                    current_span_id.reset(token)
-
-            return sync_wrapper
+        return sync_wrapper
 
     return decorator
 
+
+def _observe(step, args, kwargs):
+    session = current_session.get()
+    if session and session.replaying:
+        return ReplayCall(session, step, args, kwargs)
+    return _Recording(step, args, kwargs, session)
+
+
+class _Step:
+    """What is known about a traced function before it is called."""
+
+    def __init__(self, func, client, kind, name, model, metadata, side_effects, llm_request):
+        self.function = func
+        self.client = client
+        self.kind = kind
+        self.name = name or func.__name__
+        self.model = model
+        self.metadata = {"code": f"{func.__module__}:{func.__qualname__}", **to_jsonable(metadata or {})}
+        self.side_effects = side_effects or _DEFAULT_SIDE_EFFECTS.get(kind, "unknown")
+        self.llm_request = to_jsonable(llm_request)
+        self.signature = inspect.signature(func)
+
+    def arguments(self, args, kwargs) -> dict:
+        """The call's arguments by name, without `self`."""
+        try:
+            bound = self.signature.bind(*args, **kwargs)
+        except TypeError:  # wrong arguments: the call itself is about to raise the real error
+            return {"args": args, "kwargs": kwargs}
+        bound.apply_defaults()
+        first = next(iter(bound.arguments), None)
+        if first in ("self", "cls"):
+            del bound.arguments[first]
+        return dict(bound.arguments)
+
+
+class _Recording:
+    """Measures one call and queues its span, whether the call returns or raises."""
+
+    result = None
+    done = False
+
+    def __init__(self, step: _Step, args, kwargs, session=None):
+        self.step = step
+        self.function, self.args, self.kwargs = step.function, args, kwargs
+        self.session = session
+        self.arguments = step.arguments(args, kwargs)
+        self.inputs = to_jsonable(self.arguments)
+
+    def __enter__(self):
+        step = self.step
+        self.id = uuid4()
+        self.parent_id = current_span_id.get()
+        self.run_id = current_run_id.get() or step.client.current_run_id
+        if self.run_id is None and self.session:
+            self.run_id = self.session.run_id_for(step.client)
+        self.owns_run = self.run_id is None
+        if self.owns_run:  # a top-level call outside any run is a run of its own
+            self.run_id = step.client._open_run(step.name)
+        self.run_token = current_run_id.set(self.run_id)
+        self.span_token = current_span_id.set(self.id)
+        if self.session:
+            self.session.begin(self)
+        self.started_at = clock.now()
+        self.clock = time.perf_counter()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        latency_ms = (time.perf_counter() - self.clock) * 1000
+        if self.session:
+            self.session.end(self, self.result, exc)
+        current_span_id.reset(self.span_token)
+        current_run_id.reset(self.run_token)
+
+        step = self.step
+        step.client.buffer_span(
+            make_span(
+                step,
+                self.inputs,
+                self.result,
+                exc,
+                id=self.id,
+                run_id=self.run_id,
+                parent_span_id=self.parent_id,
+                latency_ms=round(latency_ms, 2),
+                started_at=self.started_at,
+                ended_at=clock.now(),
+            )
+        )
+        if self.owns_run:
+            step.client.finish_run(self.run_id, "completed" if exc is None else "failed")
+        return False
+
+
+def make_span(step: _Step, inputs: dict, result, error: BaseException | None, **fields) -> SpanData:
+    """Describe one call for the backend. `inputs` must already be plain JSON."""
+    status, message, output = "completed", None, {}
+    if error is None:
+        output = to_jsonable(result)
+        if not isinstance(output, dict):
+            output = {"result": output}
+    else:
+        status = "cancelled" if isinstance(error, (asyncio.CancelledError, KeyboardInterrupt)) else "failed"
+        message = scrub_text("".join(traceback.format_exception(error)))
+    tokens, model = _usage(result)
+    model = model or step.model
+    llm_request = step.llm_request
+    if step.kind == "llm_call" and not llm_request:
+        llm_request = {"model": model, "input": inputs}
+    span = {
+        "name": step.name,
+        "kind": step.kind,
+        "status": status,
+        "input_data": inputs,
+        "output_data": output,
+        "error_message": message,
+        "token_count": tokens,
+        "model_name": model,
+        "metadata": step.metadata,
+        "side_effects": step.side_effects,
+        "llm_request": llm_request,
+    }
+    return SpanData(**{**span, **fields})
+
+
+def _usage(result) -> tuple[int, str | None]:
+    """Read token use and model name from an OpenAI- or Anthropic-style response, or from the pieces of one."""
+    if isinstance(result, list):
+        reports = (_usage(piece) for piece in reversed(result) if not isinstance(piece, (list, str)))
+        return next((report for report in reports if report[0]), (0, None))
+
+    def get(obj, key):
+        return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+    usage, model = get(result, "usage"), get(result, "model")
+    counts = [get(usage, key) for key in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens")]
+    total = sum(n for n in counts if isinstance(n, int))
+    return total, model if isinstance(model, str) and usage else None

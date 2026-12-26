@@ -22,3 +22,6 @@ current_span_id: ContextVar[UUID | None] = ContextVar("current_span_id", default
 # The run ID for the current execution pipeline.
 # Set once when a top-level traced function starts.
 current_run_id: ContextVar[UUID | None] = ContextVar("current_run_id", default=None)
+
+# The recording or replay in progress, if any (see fathom_sdk.replay).
+current_session: ContextVar = ContextVar("fathom_session", default=None)

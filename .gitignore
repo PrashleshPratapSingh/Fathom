@@ -13,7 +13,10 @@ env/
 
 # Environment
 .env
+.env.*
 !.env.example
+*.pem
+*.key
 
 # IDE
 .vscode/

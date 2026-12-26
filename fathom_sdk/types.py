@@ -30,7 +30,10 @@ class SpanData:
     side_effects: str = "unknown"
     llm_request: dict | None = None
     cost_usd: float | None = None
+    metadata: dict = field(default_factory=dict)
     created_at: datetime | None = None
+    rewind_group_id: UUID | None = None  # set on the steps of a replay
+    origin_span_id: UUID | None = None  # the recorded step it took the place of
 
     def to_dict(self) -> dict:
         """Convert to a dict matching the SpanCreate API schema."""
@@ -53,5 +56,7 @@ class SpanData:
             "side_effects": self.side_effects,
             "llm_request": self.llm_request,
             "cost_usd": self.cost_usd,
+            "rewind_group_id": str(self.rewind_group_id) if self.rewind_group_id else None,
+            "origin_span_id": str(self.origin_span_id) if self.origin_span_id else None,
         }
 
