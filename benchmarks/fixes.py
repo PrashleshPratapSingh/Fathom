@@ -9,7 +9,8 @@ example   In cases 1000 and 1002 the model settled that shipping is not refunded
           chosen from these two cases, so they are left out. The other measured cases are used.
 shipping  In most of the 20 failures that `collect.py` found, the model added the shipping fee although the order
           had several items. The change: looking up an order also says whether its shipping fee is refundable,
-          worked out by code. It was chosen on those 20 cases, so it is tested on new ones only.
+          worked out by code. It was chosen on those 20 cases, so this tests it on new ones only. Not run yet:
+          in a first try on the 20 old cases it hardly helped, 34 of 40 runs failed instead of 37.
 
 Every case is run from the start by the old and the new agent: those the old agent failed, to see whether the
 change helps, and those it had solved, to see whether it does harm.
