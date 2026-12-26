@@ -1,0 +1,270 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,hyperref}
+\newtheorem{proposition}{Proposition}
+\title{Which Step Made My Agent Fail?\\Cheap Replay Search with a Separate Proof}
+\author{(authors to be added)}
+\date{Draft, December 2026}
+\begin{document}
+\maketitle
+
+% DRAFT, never typeset yet.
+
+\begin{abstract}
+When a multi-step LLM agent fails, a developer wants to know which step decided it. Reading the trace, by eye or
+with an LLM judge, gives an opinion. Running the agent again from each step gives a measurement, but published
+procedures spend hundreds of replays on one failure. We present Fathom, an open-source debugger that treats the
+question as a search over noisy replays. It keeps a probability for every step and for ``no single step'', chooses each
+replay by the information it is expected to give per model call, and then tests its answer on fresh replays with an
+exact test, so that a step without effect is called proven at most 5\% of the time even when the search model is wrong.
+The same test decides whether a proposed fix works. On simulated failures with 20 steps, Fathom matches the accuracy
+of a screen-and-bisect schedule on clear failures with a quarter of the replays, and we report where it does not. On 40 failed runs of
+an agent with a small real model, it finds the decisive step in 94\% of searches with a third of that schedule's replays, but wrongly names a
+step more often when there is none. That case is common: in 17 of the 20 failures the model made by itself, no single step decided.
+\end{abstract}
+
+\section{Introduction}
+
+An agent looks up a customer, reads a policy, settles three questions, calculates, and refunds the wrong amount.
+The last step paid the money, but it only carried out what an earlier step had settled. Which step should the
+developer look at?
+
+LLM judges answer from the text of the trace, and are often wrong about the exact
+step~\cite{whowhen,whowhenpro}. A growing line of work intervenes instead: go back to a step, run the agent again, and
+see whether the outcome changes~\cite{car,dover,reflect,prefix,creditbench}. This measures something real, but agents are
+random, so one replay says little, and many replays at every step are expensive. Shen et al.~\cite{prefix} report 331
+continuations per trajectory on average for a full curve of success probabilities, and that even this schedule finds the exact step in only
+28\% of resampled runs, because failures in long coding tasks often build up over several steps.
+
+We ask a narrower question, the one a developer has while debugging: \emph{is there one step whose redo would have
+changed the outcome, and which?} Answering it does not need the whole curve. Our contributions:
+\begin{enumerate}
+\item A search that models both sources of noise (redoing the right step may not help; later luck may save a run),
+allows the answer ``no single step'', and picks each replay by expected information per model call
+(Section~\ref{sec:search}).
+\item A proof stage on fresh replays, whose error rate does not depend on the search model, and the same test for
+fixes (Section~\ref{sec:proof}).
+\item An implementation that replays the user's own Python code in place, without checkpoints of the program, never
+repeats writes to the outside world, and can check that a recording is restored exactly (Section~\ref{sec:replay}).
+\item A comparison under controlled failure shapes, including those that break our assumptions
+(Section~\ref{sec:sim}), and on 40 failures of a real model (Section~\ref{sec:real}).
+\end{enumerate}
+
+Neither replaying an agent from a step nor bisecting over replays is new; Section~\ref{sec:related} says what is.
+
+\section{Setting}
+
+A recorded run has steps $0,\dots,n-1$ and failed. For a step $j$, restore the recorded results of all steps before $j$,
+run the agent live from $j$ on, and let $f(j)$ be the probability that it fails again. Restoring everything reproduces the
+failure, so $f(n)=1$. We check this on every recording and refuse to search if it does not hold, because then something
+outside the recorded steps decides the outcome.
+
+The \emph{effect} of step $k$ is $f(k+1)-f(k)$: how much rarer the failure becomes when $k$ is redone together with what
+follows, compared with keeping $k$ and redoing only what follows. This is the negative advantage of the recorded action
+under the agent's own policy~\cite{prefix,creditbench}. It says where this agent, as it is, lost the run. It does not say
+that the step looks wrong, and a mistake that the agent makes every time has no effect at any step: redoing it repeats it.
+
+\section{Search}\label{sec:search}
+
+Hypothesis $H_k$ says that step $k$ alone decides: $f(j)=a$ for $j\le k$ and $f(j)=b$ for $j>k$. Hypothesis $H_\varnothing$
+says that $f$ is constant. Both rates are unknown, with priors $a\sim\mathrm{Beta}(1,2)$ and $b\sim\mathrm{Beta}(9,1)$: a redo
+must have some chance to help, and after the decisive step failure is expected but not certain. We give $H_\varnothing$ prior
+probability $0.1$ and split the rest evenly, or half evenly and half by an LLM judge's votes, so that a wrong judge costs
+replays but cannot exclude a step.
+
+Let $s_i,u_i$ count the failures and successes of replays from step $i$. With $A=(\sum_{i\le k}s_i,\sum_{i\le k}u_i)$ and
+$B$ the same sums over $i>k$,
+\[
+P(H_k\mid\text{data})\;\propto\;P(H_k)\,
+\frac{\mathrm{B}(1+A_1,\,2+A_2)}{\mathrm{B}(1,2)}\cdot\frac{\mathrm{B}(9+B_1,\,1+B_2)}{\mathrm{B}(9,1)} .
+\]
+The next replay starts at the step $j$ that maximises $I_j/c_j$. Here $c_j$ is the number of model calls that a replay from
+$j$ makes, plus one, and $I_j$ is the mutual information between the hypothesis and the outcome, computed with
+the two rates at their posterior means. One pass over the steps computes $I_j$ for all $j$. The search stops
+when one hypothesis reaches probability $0.95$ or when the budget is spent, less a reserve for the proof.
+
+With known, symmetric noise this would be probabilistic bisection~\cite{horstein,pba,noisy}. Here the noise is unknown
+and differs between the two sides, and one side may be free of noise.
+
+\section{Proof}\label{sec:proof}
+
+The posterior is only as good as the model behind it, and a single jump is often wrong for real agents. So a step is
+reported as \emph{proven} only after a second stage that does not use the posterior. For the candidate $k$, Fathom runs $m$ fresh
+replays from $k$ and $m$ from $k+1$ and applies Fisher's exact test, one-sided, at level $\alpha_1=0.04$. The search data
+choose $m$ for 90\% power at the estimated rates, within the budget. If the test does not reject, its replays are handed to the
+search, which goes on, and its new candidate gets a second test on fresh replays at level $\alpha_2=0.01$, if the budget allows
+one that could reject. There is no third.
+
+\begin{proposition}
+Suppose the replays of each test are independent of each other and of everything before them, given its $k$ and $m$. Then Fathom
+reports a step with $f(k+1)\le f(k)$ as proven with probability at most $\alpha_1+\alpha_2=0.05$.
+\end{proposition}
+\begin{proof}
+Take one test and condition on everything seen before it. Then $k$ and $m$ are fixed and the two groups are independent samples from
+$\mathrm{Bernoulli}(f(k))$ and $\mathrm{Bernoulli}(f(k+1))$. For equal rates, the one-sided exact test rejects with probability at
+most its level, given the total number of failures, hence also without that condition. The rejection region is increasing in the failures
+after $k$ and decreasing in those from $k$, so a rate $f(k+1)<f(k)$ makes rejection no more likely. Average over what was seen
+before, and add the two levels.
+\end{proof}
+
+The proposition needs every proof replay to finish. A replay that is stopped at a write (Section~\ref{sec:replay}) has no
+outcome, and leaving it out would bias the comparison: runs that end in a new write may succeed more often than others. So if
+one proof replay is stopped, Fathom proves nothing and asks for a stand-in for that write.
+
+The guarantee is about a step with \emph{no} effect. A proven step may still be one of several that matter.
+
+\paragraph{Fixes.} Given a change to one step or a new version of the agent's code, Fathom runs the case $m$ times without
+and $m$ times with it and applies the same test. This addresses the mistakes that no redo can cure. The guarantee holds for
+one comparison. Whoever tries several fixes and keeps the best needs a fresh comparison for it.
+
+\section{Replay}\label{sec:replay}
+
+Steps are Python functions marked with a decorator. To replay from step $k$, Fathom calls the agent function again. A
+step before $k$ does not run and returns a copy of its recorded result, or raises
+its recorded error, unless $k$ was called inside it. Local variables between steps are therefore rebuilt by the agent's own code, and no checkpoint of
+the program is needed. Steps are matched by name and position under their parent, so that concurrent calls match in any
+order. Concurrent branches are ordered one after another by when they were started, not interleaved by the clock: only then does
+``before $k$'' leave the other branches as they were, and a redo of $k$ change nothing that $k$ did not cause. If the agent asks for something that was not recorded before $k$, the replay stops with an error.
+
+A step declares whether it reads or writes. A write is never carried out in a replay. The same call as in the recording returns the recorded
+result, a stand-in given by the user is called, and any other write stops the replay and is reported. A \emph{certificate}
+restores all steps while running the code between them and compares inputs and result with the recording. Measuring this has been asked for
+as a reporting standard~\cite{standard}.
+
+Two limits follow. Code between two recorded steps belongs to the earlier one as far as the search can tell. And state
+that the agent keeps outside itself, in global variables for example, is not restored. An agent object is copied for each replay.
+
+A replay in which a model call did not get through, because of a rate limit for example, is not a failure of the agent. Fathom runs it
+again, whatever its outcome was, and stops with an error if the outage lasts.
+
+\section{Simulated failures}\label{sec:sim}
+
+Real failures do not come with their curve $f$. We first use curves that we choose, with 20 steps and a random decisive step,
+500 runs per cell. \emph{Right} means that no other step has a larger effect, or that the method blames no step when none has an effect.
+
+We compare with binary search, 8 replays per probe, moving right if any replay succeeds; with 8 replays at every step, blaming
+the largest jump if it is significant; and with the schedule of Shen et al.~\cite{prefix}: 8 replays at anchor steps, bisection of the
+largest drops, 32 replays on both sides of the answer. We left out the stages that serve other purposes, their
+point of no return and their probes of judge labels, and put an anchor at every third step. All methods see the same
+simulated agent.
+
+\begin{table}[t]
+\centering\small
+\caption{Simulated failures. Each cell: right answers, and replays used. $a$: failure rate when the decisive step is redone;
+$b$: when only later steps are.}\label{tab:sim}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+& \multicolumn{2}{c}{Binary search} & \multicolumn{2}{c}{Every step} & \multicolumn{2}{c}{Screen, bisect} & \multicolumn{2}{c}{Fathom}\\
+\midrule
+One step, $a=.05$, $b=1$ & 100\% & 35 & 100\% & 160 & 100\% & 122 & 100\% & 29\\
+One step, $a=.5$, $b=1$ & 99\% & 35 & 52\% & 160 & 81\% & 139 & 100\% & 72\\
+One step, $a=.8$, $b=1$ & 66\% & 35 & 4\% & 160 & 12\% & 100 & 49\% & 98\\
+One step, $a=.05$, $b=.8$ & 6\% & 38 & 92\% & 160 & 99\% & 149 & 97\% & 50\\
+Three steps, $.1,.4,.7,1$ & 87\% & 35 & 40\% & 160 & 81\% & 174 & 86\% & 93\\
+No step, always repeated & 0\% & 32 & 100\% & 160 & 100\% & 56 & 100\% & 45\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:sim} shows three things. First, when a step clearly decides, all methods find it and Fathom needs the fewest replays.
+Second, simple binary search is a strong baseline as long as nothing can save the run after the decisive step, and
+collapses when later luck exists (6\%). It also blames a step when the agent simply repeats its mistake. Third, Fathom is not better when a redo
+rarely helps, where binary search is right more often, nor when three steps share the damage, where all three search methods perform alike.
+In those cases its proof stage mostly withholds the word: it called 3\% and 39\% of the answers proven. Across all
+shapes, fewer than 1\% of searches ended in a proof for a step without effect.
+
+\section{Failures of a real model}\label{sec:real}
+
+We built an agent that decides refunds for a small shop: it looks up the order and the policy, settles questions in notes, calculates, and
+pays. Its model is Qwen3-4B, quantised to 4 bits, on a laptop. Code knows the correct refund for every request. We collected 40 failed runs with
+12 to 28 steps, all of which were restored exactly. In 20 the model went wrong \emph{by itself}. The other 20 are runs that had succeeded,
+in which we \emph{planted} one plausible wrong reply at a random step. From each model call of each run we replayed 20 times, 7{,}020 replays in all.
+Every method then searches the same runs, 100 times each, drawing its replays from the measured ones.
+
+We call a step \emph{decisive} if its effect is at least $0.5$, and say that there is \emph{no single step} if every effect is below $0.2$.
+
+\paragraph{The model mostly repeated its own mistakes.} None of the 20 natural failures has a decisive step, and 17 have no single step at all:
+wherever the agent is restarted, it nearly always fails again. All 18 decisive steps belong to planted failures. For this agent, then, the
+most useful answer to ``which step?'' was usually ``none, change the agent''. A method that must name a step is wrong on all of these runs.
+
+\begin{table}[t]
+\centering\small
+\caption{Forty failures of a real model. Intervals: 95\% bootstrap over runs.}\label{tab:real}
+\begin{tabular}{lrrrr}
+\toprule
+& Decisive step found & Says ``no single step'' & Replays & Model calls\\
+& ($n=18$) & ($n=17$) & & \\
+\midrule
+Random step & 12\% (11--14) & 0\% & 0 & 0\\
+LLM judge & 33\% (11--56) & 0\% & 0 & 0\\
+Binary search & 95\% (84--100) & 0\% & 24 & 112\\
+Every step & 94\% (86--100) & 98\% (96--100) & 70 & 310\\
+Screen, bisect & 97\% (92--100) & 97\% (93--100) & 67 & 304\\
+Fathom & 94\% (84--100) & 82\% (66--97) & 51 & 195\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:real} confirms part of the simulation. Methods that replay find the decisive step in about 95\% of searches; the judge, which is the same small model
+reading the run, finds it in 33\%. When there is a decisive step, Fathom needs 34 replays and the screen-and-bisect schedule 97.
+When there is none, the order is reversed, 59 against 31, and Fathom is also \emph{less accurate}: in 18\% of these searches it still names a
+step, where the schedule does so in 3\%. Nearly all of those answers are reported as not proven. Fathom proved a step in 50\% of all
+searches: in nearly every search with a decisive step, and in 0.7\% of those with no single step. No proof fell on a step whose measured effect was zero or less.
+
+\paragraph{A fix that was none.} In the first two natural failures the model settled its questions one way and then calculated the other way,
+in the shape of the example formula in its prompt. We replaced the example and ran every other case ten times with the old and ten times with the new prompt.
+On the 18 remaining natural failures the failure rate went from 91\% to 92\%, and no case passed the test of Section~\ref{sec:proof}. On the 20 cases the agent
+had solved, it went from 14\% to 12\%, and one case passed, no more than chance allows in 38 tests at the 5\% level. The change looked plausible and did nothing.
+
+\paragraph{Live.} The numbers above replay stored outcomes. We also ran the search against the model itself, on six new failures. It found
+and proved the planted step in all four planted ones, with 27 to 49 replays. For the two natural ones, it answered ``no single step'' once
+and named a step without a proof once, after 80 and 100 replays.
+
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Judging traces.} Who\&When~\cite{whowhen} and Who\&When Pro~\cite{whowhenpro} score methods that read a failed
+trace against labels. A survey~\cite{survey} reviews 55 papers. Shen et al.~\cite{prefix} find that for 66\% of judge labels the
+agent's chance of success does not fall at the labelled step.
+
+\paragraph{Intervening.} Causal Agent Replay~\cite{car} resamples each step with confidence intervals and splits credit with
+Shapley values, validated on synthetic models. DoVer~\cite{dover} and REFLECT~\cite{reflect} let an LLM propose a cause and an edit
+and check them by replay. CreditBench~\cite{creditbench} and prefix values~\cite{prefix} measure whole curves to evaluate judges.
+Closest to our search, the latter also bisects and also uses Fisher's test, between neighbouring points of the curve. We differ in
+goal and cost: we do not estimate the curve, we model ``no single step'', we weigh information against the cost of a replay, and
+we test on replays that did not choose the step. Error localisation by binary search over rollouts also serves the training
+of reasoning models~\cite{omegaprm,elpo}, and resampling measures the importance of sentences in a chain of thought~\cite{anchors}.
+
+\paragraph{Fixes and regression tests.} Chronicle~\cite{chronicle} replays recorded incidents against new code. ASSAY~\cite{assay} tests edits of
+an agent's harness on paired continuations with a Bayesian rule. ReplayRCA~\cite{replayrca} scores proposed repairs against a placebo. Liao and
+Liang~\cite{whom} show that repairs should be verified with the agent that will run them, which replay in place does by construction.
+
+\section{Limits}
+
+Fathom needs an agent that can be run again and an outcome that code can judge. Its search assumes one decisive step; the
+proof does not, but a developer who reads only the named step may miss a second one. The cause is relative to the agent's own
+behaviour: a different model could fail elsewhere. Our real failures come from one task and one small model, the decisive steps among them
+were all planted by us, and the judge we compare with is that same small model; larger models may repeat themselves less and judge better. Simulated curves follow our own hypotheses in four of six shapes, which favours our search.
+
+\begin{thebibliography}{99}\small
+\bibitem{whowhen} S. Zhang et al. Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems. arXiv:2505.00212, 2025.
+\bibitem{whowhenpro} J. Liu et al. Who\&When Pro: Can LLMs Really Attribute Failures in AI Agents? arXiv:2607.09996, 2026.
+\bibitem{survey} J. Wang et al. A Survey for LLM Agent Trajectory Analysis: From Failure Attribution to Enhancement. arXiv:2612.05702, 2026.
+\bibitem{prefix} B. Shen, J. Tang, L. Wei, Y. Sheng, J. J. Li, B. Li. Executable Prefix Values for Locating Agent Failures. arXiv:2610.17633, 2026.
+\bibitem{creditbench} M. Glass, S. Subramanian, G. Rossiello, K. Srinivas, M. Katz. Counterfactual Ground Truth for Credit Assignment in Agent Trajectories. arXiv:2612.35807, 2026.
+\bibitem{car} J. Shah. Causal Agent Replay: Counterfactual Attribution for LLM-Agent Failures. arXiv:2606.08275, 2026.
+\bibitem{dover} M. Ma et al. DoVer: Intervention-Driven Auto Debugging for LLM Multi-Agent Systems. arXiv:2512.06749, 2025.
+\bibitem{reflect} X. Lin et al. REFLECT: Intervention-Supported Error Attribution for Silent Failures in LLM Agent Traces. arXiv:2606.09071, 2026.
+\bibitem{standard} E. Pakhomov, E. Nijkamp. Attributing Agent Failures to Their History Needs an Executed Counterfactual: Toward a Reporting Standard. arXiv:2611.05650, 2026.
+\bibitem{chronicle} T. Chawla, S. Koul. Chronicle: Cut-Point Replay for Regression Testing of LLM Agents. arXiv:2609.20625, 2026.
+\bibitem{assay} Y. Meng et al. ASSAY: Testing Harness Edits Where the Agent Fails. arXiv:2612.17171, 2026.
+\bibitem{replayrca} J. Canale, F. Soulis. ReplayRCA: Measuring Post-hoc Diagnosis and Live Oversight of Agent Failures by Counterfactual Replay. arXiv:2610.41025, 2026.
+\bibitem{whom} Y. Liao, F. Liang. Repairs for Whom? Evaluator-Executor Mismatch in Selecting Repairs for Failed LLM Agents. arXiv:2610.38610, 2026.
+\bibitem{omegaprm} L. Luo et al. Improve Mathematical Reasoning in Language Models by Automated Process Supervision. arXiv:2406.06592, 2024.
+\bibitem{elpo} Q. Liang et al. Learning from the Irrecoverable: Error-Localized Policy Optimization for Tool-Integrated LLM Reasoning. arXiv:2602.09598, 2026.
+\bibitem{anchors} P. C. Bogdan, U. Macar, N. Nanda, A. Conmy. Thought Anchors: Which LLM Reasoning Steps Matter? arXiv:2506.19143, 2025.
+\bibitem{horstein} M. Horstein. Sequential Transmission Using Noiseless Feedback. IEEE Transactions on Information Theory, 1963.
+\bibitem{pba} P. I. Frazier, S. G. Henderson, R. Waeber. Probabilistic Bisection Converges Almost as Quickly as Stochastic Approximation. arXiv:1612.03964, 2016.
+\bibitem{noisy} D. Dereniowski, A. {\L}ukasiewicz, P. Uzna\'nski. Noisy (Binary) Searching: Simple, Fast and Correct. arXiv:2107.05753, 2021.
+\end{thebibliography}
+\end{document}
