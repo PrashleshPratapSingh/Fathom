@@ -23,6 +23,7 @@ process that owns the agent (`serve_replays`) takes it, runs it, and reports wha
 |---|---|
 | `tracer.py` | `@fathom_trace`: turns a sync or async function, or a generator, into a step |
 | `model.py` | `trace_model`: wraps the calls of an OpenAI- or Anthropic-style client, so they need no decorator |
+| `langchain.py` | `trace_langchain`: wraps LangChain's base classes for models, tools and retrievers, for the whole program |
 | `streams.py` | Passes a traced generator's pieces on. Under `record` it is read to the end first, so it is one finished step |
 | `threads.py` | Carries a recording or replay into threads and asyncio tasks the agent starts, so writes are held back there too |
 | `state.py` | Copies an agent that is an object, so every replay starts with the memory the recording started with |
@@ -130,6 +131,7 @@ book, in `frontend/tailwind.config.js`. Colour always comes with the word for it
 `laws.py` checks the statements about sets of failures on those runs, and applies them to published benchmark results.
 `accuracy.py` measures how often an answer of `find_cause` is right, on made-up, stored and unselected runs.
 `unseen.py` tries five small agents of other shapes, each with a mistake hidden in a known place.
+`frameworks.py` does the same with four agents built with LangChain and LangGraph.
 
 ## Website: `site/`
 

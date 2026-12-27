@@ -24,7 +24,7 @@ Repository = "https://github.com/abhishektiwari8626-ctrl/Fathom"
 
 [project.optional-dependencies]
 agents = ["openai>=1.40"]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "numpy", "openai>=1.40"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "numpy", "openai>=1.40", "langchain>=1.0", "langchain-openai>=1.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["fathom_sdk"]

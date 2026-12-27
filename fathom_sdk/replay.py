@@ -43,7 +43,7 @@ from fathom_sdk import clock, codec
 from fathom_sdk.context import current_run_id, current_session
 from fathom_sdk.loops import drive, settle
 from fathom_sdk.serialize import to_plain
-from fathom_sdk.state import copy_agent
+from fathom_sdk.state import copy_agent, copy_value
 from fathom_sdk.threads import follow
 
 _NOTHING = object()
@@ -312,14 +312,19 @@ class _Session:
         """Give each thread a place of its own, counted where it was started. Threads run in any order."""
         _path.set(self.next_path("<thread>"))
 
-    @contextmanager
     def enter_task(self, name: str):
-        """The same for asyncio tasks. A task takes over the context it is created in."""
-        token = _path.set(self.next_path(f"<task {name}>"))
+        """The same for asyncio tasks."""
+        _path.set(self.next_path(f"<task {name}>"))
+
+    @contextmanager
+    def creating_task(self, name: str):
+        """A task without a context of its own takes over the one it is created in."""
+        before = _path.get()
+        self.enter_task(name)
         try:
             yield
         finally:
-            _path.reset(token)
+            _path.set(before)
 
     def run_thread(self, context, run):
         try:
@@ -608,6 +613,17 @@ class Stop(BaseException):
         self.reason, self.call = reason, call
 
 
+def why_stopped(call: Call) -> str:
+    """What to tell the user when a replay stopped before `call`."""
+    simulate = f"Pass simulate={{'{call.name}': ...}} to say what it would return"
+    if call.step.side_effects == "write":
+        return f"'{call.name}' writes, so it was not run. {simulate}"
+    return (
+        f"Fathom does not know whether '{call.name}' changes anything, so it was not run. "
+        f'If it only reads, declare it as "read". If it writes: {simulate[0].lower()}{simulate[1:]}'
+    )
+
+
 # ── Helpers ──
 
 
@@ -648,7 +664,7 @@ def run_sync(coroutine):
 
 def _copy(value):
     try:
-        return copy.deepcopy(value)
+        return copy_value(value)
     except Exception:  # live objects such as clients are shared, not copied
         return value
 

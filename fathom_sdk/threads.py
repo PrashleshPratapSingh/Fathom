@@ -6,13 +6,16 @@ threads and thread pools hand the context on. Outside recordings nothing changes
 
 A task does get its creator's context, but two tasks that call the same step must be told
 apart. Each is known by when it was created, because the order in which they go on varies.
+
+Libraries such as LangChain copy the context themselves and hand over a function that runs in
+the copy. The place of the thread or task must then be noted in that copy.
 """
 
 import asyncio
 import functools
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from contextvars import Context, copy_context
 
 from fathom_sdk.context import current_session
 
@@ -47,7 +50,7 @@ def _submit(original):
         # Always in the caller's context: the pool's own threads may date from a recording that is over.
         context = copy_context()
         if session := current_session.get():
-            context.run(session.enter_thread)
+            _note(session, _own_context(function, args), session.enter_thread) or context.run(session.enter_thread)
         # The pool may start threads of its own now. How many depends on timing, so they are not the agent's.
         token = current_session.set(None)
         try:
@@ -62,9 +65,37 @@ def _create_task(original):
     @functools.wraps(original)
     def create_task(self, coro, **options):
         session = current_session.get()
-        if not session or options.get("context") is not None:
-            return original(self, coro, **options)
-        with session.enter_task(getattr(coro, "__qualname__", "")):
-            return original(self, coro, **options)
+        name = getattr(coro, "__qualname__", "")
+        given = options.get("context")
+        if session and given is None:
+            with session.creating_task(name):
+                return original(self, coro, **options)
+        if session:
+            _note(session, given, session.enter_task, name)
+        return original(self, coro, **options)
 
     return create_task
+
+
+def _note(session, context: Context | None, enter, *args) -> bool:
+    """Note the place in a context that the caller brought, if it belongs to this recording and nobody is using it."""
+    if context is None or context.get(current_session) is not session:
+        return False
+    try:
+        context.run(enter, *args)
+        return True
+    except RuntimeError:  # in use: the new thread or task shares it with whoever started it
+        return False
+
+
+def _own_context(function, args) -> Context | None:
+    """The innermost context that `function(*args)` will run in, if the caller brought one: `context.run, work`."""
+    found = None
+    parts = [function, *args]
+    while parts:
+        part = parts.pop(0)
+        if isinstance(part, functools.partial):
+            parts = [part.func, *part.args, *parts]
+        elif isinstance(owner := getattr(part, "__self__", None), Context):
+            found = owner
+    return found

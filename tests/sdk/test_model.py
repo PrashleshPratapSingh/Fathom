@@ -1,48 +1,11 @@
 """One line must be enough to trace the model calls of a real client library."""
 
-import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 from openai import AsyncOpenAI, OpenAI
 
 from fathom_sdk import Change, fail_rate, fathom_trace, record, record_async, trace_model
-
-
-@pytest.fixture
-def server():
-    """Answers "word 1", "word 2", ... so that every real request can be told from a restored one."""
-    asked = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            asked.append(request)
-            word = f"word {len(asked)}"
-            base = {"id": "x", "created": 0, "model": "small"}
-            if request.get("stream"):
-                pieces = [{**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": c}, "finish_reason": None}]} for c in word]
-                body, kind = "".join(f"data: {json.dumps(p)}\n\n" for p in pieces) + "data: [DONE]\n\n", "text/event-stream"
-            else:
-                message = {"role": "assistant", "content": word}
-                body = json.dumps({**base, "object": "chat.completion", "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
-                                   "usage": {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}})
-                kind = "application/json"
-            self.send_response(200)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body.encode())
-
-        def log_message(self, *args):
-            pass
-
-    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True).start()
-    yield asked, {"base_url": f"http://127.0.0.1:{http.server_port}/v1", "api_key": "none"}
-    http.shutdown()
 
 
 def question(text):

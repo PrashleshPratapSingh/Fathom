@@ -1,12 +1,16 @@
 """Agents that hand work to threads. A replay must follow it there, above all to hold back writes."""
 
+import asyncio
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from functools import partial
 
 import pytest
 
-from fathom_sdk import fathom_trace, record
+from fathom_sdk import fathom_trace, record, record_async
 
 
 @pytest.fixture
@@ -86,3 +90,83 @@ def test_a_pool_that_outlives_the_recording_forgets_it(client, backend):
         recording = record(lambda: pool.submit(work).result())
         pool.submit(work).result()
     assert len(recording.steps) == 1
+
+
+def test_threads_started_in_contexts_of_their_own_are_told_apart(client):
+    """LangChain and LangGraph copy the context themselves, sometimes twice, before they hand work to a pool."""
+    delays = {"a": 0.03, "b": 0.0, "c": 0.01}
+
+    @fathom_trace(client=client, kind="llm_call")
+    def ask(topic):
+        return f"about {topic}"
+
+    def work(topic):
+        time.sleep(delays[topic])
+        return ask(topic)
+
+    def agent():
+        with ThreadPoolExecutor(3) as pool:
+            jobs = [pool.submit(partial(copy_context().run, copy_context().run, work), topic) for topic in "abc"]
+            return [job.result() for job in jobs]
+
+    recording = record(agent)
+    assert recording.result == ["about a", "about b", "about c"]
+    delays.update(a=0.0, c=0.03)  # they now arrive in another order
+    assert recording.certify().exact
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tasks take a context from Python 3.11 on")
+async def test_tasks_started_in_contexts_of_their_own_are_told_apart(client):
+    delays = {"a": 0.03, "b": 0.0, "c": 0.01}
+
+    @fathom_trace(client=client, kind="llm_call")
+    async def ask(topic):
+        await asyncio.sleep(delays[topic])
+        return f"about {topic}"
+
+    async def outer(topic):
+        await asyncio.sleep(delays[topic])
+        return await ask(topic)
+
+    async def agent():
+        loop = asyncio.get_running_loop()
+        return await asyncio.gather(*[loop.create_task(outer(topic), context=copy_context()) for topic in "abc"])
+
+    recording = await record_async(agent)
+    assert recording.result == ["about a", "about b", "about c"]
+    delays.update(a=0.0, c=0.03)
+    assert (await recording.certify_async()).exact
+
+
+def test_the_threads_of_fathom_itself_are_not_counted(client):
+    """The first step starts the thread that sends spans, but only while recording."""
+
+    @fathom_trace(client=client, kind="llm_call")
+    def ask(topic):
+        return f"about {topic}"
+
+    def agent():
+        ask("everything")
+        with ThreadPoolExecutor(1) as pool:
+            return pool.submit(ask, "one thing").result()
+
+    recording = record(agent)
+    assert recording.replay(1).result == "about one thing"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tasks take a context from Python 3.11 on")
+async def test_a_task_may_share_the_context_it_is_started_in(client):
+    """Some servers do this. The context is in use then, so nothing can be noted in it."""
+
+    @fathom_trace(client=client, kind="llm_call")
+    async def ask(topic):
+        return f"about {topic}"
+
+    async def outer():
+        shared = copy_context()
+        start = lambda: asyncio.get_running_loop().create_task(ask("a"), context=shared)
+        return await shared.run(start)
+
+    recording = await record_async(outer)
+    assert recording.result == "about a"
+    assert (await recording.certify_async()).exact

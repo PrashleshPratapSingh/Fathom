@@ -18,6 +18,7 @@ import os
 import threading
 from collections import deque
 from contextlib import contextmanager
+from contextvars import Context
 from uuid import UUID, uuid4
 
 import httpx
@@ -92,7 +93,7 @@ class FathomClient:
                 return
             self._stop_event = threading.Event()
             thread = threading.Thread(target=self._flush_loop, args=(self._stop_event,), name="fathom-flush", daemon=True)
-            thread.start()
+            Context().run(thread.start)  # outside the agent's run, whose threads are counted
             self._flush_thread = thread
             atexit.register(self.shutdown)
 

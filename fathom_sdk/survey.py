@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from math import exp, lgamma, log, log1p, sqrt
 
 from fathom_sdk.attempt import attempts
-from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync
+from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync, why_stopped
 
 MODEL_CALLS = ("llm_call", "agent_decision")
 _ALPHA = 0.05
@@ -126,8 +126,7 @@ async def survey_failures_async(
     outcomes = []
     for run, outcome in await attempts(starts, failed, parallel=parallel, simulate=simulate, seeds=random.Random(seed)):
         if outcome is None:
-            name = run.stopped_at.name
-            raise ReplayError(f"'{name}' writes, so it was not run. Pass simulate={{'{name}': ...}} to say what it would return")
+            raise ReplayError(why_stopped(run.stopped_at))
         outcomes.append(int(outcome))
 
     group = group or _default_group(recordings, cuts)

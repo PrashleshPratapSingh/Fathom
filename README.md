@@ -107,11 +107,38 @@ functions to run several replays at once.
 ### Which agents does it work on?
 
 Any agent written in Python that can run again, if code can tell a good result from a bad one. It does not matter which model it uses.
-There is no ready-made connection to agent frameworks yet, so you mark the steps yourself.
+LangChain and LangGraph agents need [one line](#connect-a-langchain-agent-with-one-line). In other agents you mark each step yourself.
 
 To check this, we wrote five small agents after Fathom was finished and hid a mistake in each, with a stand-in for the model. In three the
 mistake was in one step, in two it was in the prompt or the code. Fathom gave the right answer in 500 of 500 searches
-([table](benchmarks/results/unseen.md)). These are simple cases. The harder tests with a real model are under [Results](#results).
+([table](benchmarks/results/unseen.md)). With four agents built with LangChain and LangGraph it was 399 of 400
+([table](benchmarks/results/frameworks.md)). These are simple cases. The harder tests with a real model are under [Results](#results).
+
+### Connect a LangChain agent with one line
+
+```python
+from fathom_sdk.langchain import trace_langchain
+
+trace_langchain(client=client, tools={"search_hotels": "read", "book_hotel": "write"})
+```
+
+Now every call of a chat model, a tool or a retriever is a step, in agents, graphs and chains alike. You do not change the agent:
+
+```python
+def travel_agent(question):
+    state = agent.invoke({"messages": [{"role": "user", "content": question}]})
+    return state["messages"][-1].content
+
+recording = record(travel_agent, "Book me a room in Paris")
+```
+
+- **Say what each tool does.** `"read"` tools run again in a replay, `"write"` tools never do. A tool you leave out counts as unknown
+  and is held back like a write, so forgetting one cannot book a second room.
+- **Step names.** A model call is named after its graph node, or after the `run_name` in its config.
+- **Agents with a memory.** If yours has a checkpointer, use a new `thread_id` in each run. Otherwise a replay remembers the run before.
+- **Not covered:** code in your graph that reaches the outside world without a model, tool or retriever. Mark it with `@fathom_trace`.
+
+Tested with LangChain 1.0, 1.4 and 1.7: sync, async, streamed, with tools running in parallel, and with a real model (Qwen3-4B).
 
 ### Trace OpenAI or Anthropic calls with one line
 
@@ -333,7 +360,7 @@ To run the refund agent on a real model, start any OpenAI-compatible server, `pi
 ### What comes next
 
 - Results on more models and on agents written by others
-- One-line setup for LangChain agents
+- One-line setup for more agent frameworks
 - Surveys in the web UI
 
 Bug reports and pull requests are welcome.

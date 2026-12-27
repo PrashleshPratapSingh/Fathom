@@ -1,10 +1,11 @@
 """Copying an agent: its memory is its own, its connections are shared."""
 
+import asyncio
 import threading
 
 import pytest
 
-from fathom_sdk import fathom_trace
+from fathom_sdk import fathom_trace, record
 from fathom_sdk.state import copy_agent
 
 
@@ -139,3 +140,19 @@ def test_the_client_is_never_copied(client):
             self.client = client
 
     assert copy_agent(Agent()).client is client
+
+
+def test_an_agent_with_a_method_called_ainvoke_is_still_copied(client):
+    """Only LangChain's own objects are shared between runs."""
+
+    class Agent:
+        def __init__(self):
+            self.count = 0
+
+        async def ainvoke(self):
+            self.count += 1
+            return self.count
+
+    agent = Agent()
+    recording = record(lambda agent: asyncio.run(agent.ainvoke()), agent)
+    assert recording.replay(None).result == recording.result == 1

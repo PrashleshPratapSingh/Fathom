@@ -5,6 +5,7 @@ as it is would continue the recorded conversation instead of repeating it.
 """
 
 import copy
+import sys
 from collections import deque
 from types import FunctionType, MethodType, ModuleType
 
@@ -25,6 +26,12 @@ def copy_agent(agent):
     return agent
 
 
+def copy_value(value):
+    """A deep copy that shares LangChain objects. Raises like `copy.deepcopy`."""
+    shared = [part for part in _reachable(value) if _is_langchain(part)] if "langchain_core.runnables" in sys.modules else []
+    return copy.deepcopy(value, {id(part): part for part in shared})
+
+
 def _copy_object(owner):
     shared, traced = {}, {}  # traced: the owner's own methods, wrapped by @fathom_trace and kept as attributes
     for value in _reachable(owner):
@@ -35,7 +42,7 @@ def _copy_object(owner):
                 return owner  # this function would go on using the original
         elif value is not owner and _is_resource(value):
             shared[id(value)] = value
-    if _defines(owner, "__del__"):
+    if _defines(owner, "__del__") or _is_langchain(owner):
         return owner
     try:
         twin = copy.deepcopy(owner, dict(shared))
@@ -75,7 +82,13 @@ def _reachable(owner):
 
 
 def _is_resource(value) -> bool:
-    return not isinstance(value, MethodType) and _defines(value, *_RESOURCE)
+    return not isinstance(value, MethodType) and (_defines(value, *_RESOURCE) or _is_langchain(value))
+
+
+def _is_langchain(value) -> bool:
+    """Models, tools and compiled LangGraph agents. A copy would break: they compare parts of themselves by identity."""
+    runnables = sys.modules.get("langchain_core.runnables")  # not imported here: most users do not have it
+    return runnables is not None and isinstance(value, runnables.Runnable)
 
 
 def _defines(value, *names) -> bool:

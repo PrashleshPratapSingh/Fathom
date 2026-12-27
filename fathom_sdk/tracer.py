@@ -251,6 +251,8 @@ def _usage(result) -> tuple[int, str | None]:
         return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
     usage, model = get(result, "usage"), get(result, "model")
+    if usage is None and (usage := get(result, "usage_metadata")):  # LangChain
+        model = get(get(result, "response_metadata"), "model_name")
     counts = [get(usage, key) for key in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens")]
     total = sum(n for n in counts if isinstance(n, int))
     return total, model if isinstance(model, str) and usage else None

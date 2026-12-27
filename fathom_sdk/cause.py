@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from fathom_sdk.attempt import attempts
-from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync
+from fathom_sdk.replay import Call, Recording, Replay, ReplayError, Step, run_sync, why_stopped
 from fathom_sdk.search import StepSearch, fisher_one_sided, replays_for_proof, replays_that_can_prove
 
 _ALPHAS = (0.04, 0.01)  # chance of a false proof at the first and at the second attempt
@@ -162,10 +162,7 @@ async def _prove(cause: Cause, probe: "_Probe", search: StepSearch, each: int, a
 
 def _explain_block(cause: Cause, probe: "_Probe", start: str = ""):
     cause.blocked_by = name = probe.blocked.most_common(1)[0][0]
-    cause.explanation = (
-        f"{start}Replays stopped at '{name}', which writes and was called in a new way. "
-        f"Pass simulate={{'{name}': ...}} to say what it would return."
-    )
+    cause.explanation = f"{start}Replays called '{name}' in a new way and stopped there. {why_stopped(probe.stops[name])}."
 
 
 class _Probe:
@@ -176,6 +173,7 @@ class _Probe:
         self.seeds = random.Random(seed)
         self.count = 0
         self.blocked = Counter()
+        self.stops: dict[str, Call] = {}
         self.history: list[tuple[int, bool]] = []
         self.restarts: dict[int, list[int]] = {}
         self.changed_inputs: list[int] = []  # steps that get other inputs even when nothing is redone
@@ -196,6 +194,7 @@ class _Probe:
                     counts[1] += 1
                 if outcome is None:
                     self.blocked[run.stopped_at.name] += 1
+                    self.stops[run.stopped_at.name] = run.stopped_at
         return outcomes
 
     def is_stuck(self) -> bool:

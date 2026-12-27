@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from fathom_sdk.attempt import attempts
-from fathom_sdk.replay import Change, Recording, Replay, ReplayError, run_sync
+from fathom_sdk.replay import Change, Recording, Replay, ReplayError, run_sync, why_stopped
 from fathom_sdk.search import fisher_one_sided
 
 _ALPHA = 0.05
@@ -105,7 +105,6 @@ async def _failures(recording, failed, step, change, replays, parallel, simulate
     failures = 0
     for run, outcome in await attempts(starts, failed, change, parallel=parallel, simulate=simulate, seeds=seeds):
         if outcome is None:
-            name = run.stopped_at.name
-            raise ReplayError(f"'{name}' writes, so it was not run. Pass simulate={{'{name}': ...}} to say what it would return")
+            raise ReplayError(why_stopped(run.stopped_at))
         failures += outcome
     return failures
