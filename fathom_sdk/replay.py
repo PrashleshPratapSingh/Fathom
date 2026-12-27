@@ -570,10 +570,13 @@ class ReplayCall:
     def replace_arguments(self, new: dict):
         bound = self.step.signature.bind(*self.args, **self.kwargs)
         bound.apply_defaults()
-        unknown = set(new) - set(bound.arguments)
-        if unknown:
+        new, extra = _copy(new), self.step.extra
+        unknown = set(new) - set(bound.arguments) | {extra} & set(new)
+        if unknown and not extra:
             self.session.halt(f"step '{self.step.name}' has no argument {sorted(unknown)}")
-        bound.arguments.update(_copy(new))
+        if unknown:
+            bound.arguments[extra] = {**bound.arguments[extra], **{name: new.pop(name) for name in unknown}}
+        bound.arguments.update(new)
         self.args, self.kwargs = bound.args, bound.kwargs
         self.arguments = self.step.arguments(self.args, self.kwargs)
 

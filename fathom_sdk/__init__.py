@@ -15,6 +15,7 @@ from fathom_sdk.cause import find_cause, find_cause_async
 from fathom_sdk.client import FathomClient
 from fathom_sdk.context import current_run_id, current_span_id
 from fathom_sdk.fix import Fix, fail_rate, prove_fix, prove_fix_async
+from fathom_sdk.model import trace_model
 from fathom_sdk.publish import publish_cause, publish_replay, serve_replays
 from fathom_sdk.replay import Change, Recording, ReplayError, record, record_async
 from fathom_sdk.survey import Survey, survey_failures, survey_failures_async
@@ -24,6 +25,7 @@ from fathom_sdk.types import SpanData
 __all__ = [
     "FathomClient",
     "fathom_trace",
+    "trace_model",
     "current_run_id",
     "current_span_id",
     "SpanData",

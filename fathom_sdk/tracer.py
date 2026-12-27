@@ -136,9 +136,10 @@ class _Step:
         self.side_effects = side_effects or _DEFAULT_SIDE_EFFECTS.get(kind, "unknown")
         self.llm_request = to_jsonable(llm_request)
         self.signature = inspect.signature(func)
+        self.extra = next((p.name for p in self.signature.parameters.values() if p.kind is p.VAR_KEYWORD), None)
 
     def arguments(self, args, kwargs) -> dict:
-        """The call's arguments by name, without `self`."""
+        """The call's arguments by name, without `self`. Those collected by `**extra` are listed like the others."""
         try:
             bound = self.signature.bind(*args, **kwargs)
         except TypeError:  # wrong arguments: the call itself is about to raise the real error
@@ -147,7 +148,8 @@ class _Step:
         first = next(iter(bound.arguments), None)
         if first in ("self", "cls"):
             del bound.arguments[first]
-        return dict(bound.arguments)
+        named = dict(bound.arguments)
+        return {**named.pop(self.extra), **named} if self.extra else named
 
 
 class _Recording:
