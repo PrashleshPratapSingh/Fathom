@@ -27,6 +27,7 @@ from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync
 from fathom_sdk.search import StepSearch, fisher_one_sided, replays_for_proof, replays_that_can_prove
 
 _ALPHAS = (0.04, 0.01)  # chance of a false proof at the first and at the second attempt
+_STILL_FAILS = 0.3  # failing this often after the guilty step is redone hints at a second one
 
 
 @dataclass
@@ -59,6 +60,7 @@ async def find_cause_async(
     confidence: float = 0.95,
     hints: dict[int, float] | None = None,
     decisive: float = 0.5,
+    steps: range | None = None,
     parallel: int = 1,
     simulate: dict[str, Callable] | None = None,
     seed: int | None = None,
@@ -74,21 +76,31 @@ async def find_cause_async(
         decisive: How likely it is, before any replay, that a single step decided. `survey_failures(...).ceiling()`
             gives the largest value your agent's failures allow. Lower values end hopeless searches sooner and
             miss more steps with a weak effect. The proof is equally strict with any value.
+        steps: Search only this part of the run, `range(0, 10)` for example. Two steps can both have decided a failure:
+            after one is proven, search the steps before it for the other.
         parallel: Replays to run at the same time. Faster, but a few more replays, as each round is planned ahead.
         simulate: Stand-ins for steps that write, by step name.
         seed: Makes Python's `random` repeatable. It does not control a model's own sampling.
     """
     if not failed(recording):
         raise ValueError("this run did not fail, so there is no cause to find")
+    count = len(recording.steps)
+    if steps is not None and not (isinstance(steps, range) and steps.step == 1 and 0 <= steps.start < steps.stop <= count):
+        raise ValueError(f"steps must be a range within the run's {count} steps, not {steps}")
     probe = _Probe(recording, failed, simulate, seed, parallel)
     if not recording.steps or not (await probe.fail([None]))[0]:
         raise ReplayError("something outside the traced steps decides the outcome, so no traced step can be blamed")
 
-    search = StepSearch(len(recording.steps), costs=_costs(recording), hints=hints, decisive=decisive)
+    search = StepSearch(count, costs=_costs(recording), hints=hints, decisive=decisive, allowed=steps)
     cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[0])
     if cause.p_value is not None and not cause.proven and replays_that_can_prove(_ALPHAS[1]) <= (budget - probe.count) // 2:
         cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[1])
     cause.replays = probe.count
+    if cause.proven and cause.step.index and cause.fail_rate_redone >= _STILL_FAILS:
+        cause.explanation += (
+            f" Even so, redoing it still failed {cause.fail_rate_redone:.0%} of the time, so an earlier step may matter too. "
+            f"To look for one, pass steps=range(0, {cause.step.index})."
+        )
     if probe.changed_inputs:
         cause.explanation += _changed_inputs(recording, probe.changed_inputs)
     return cause
@@ -138,7 +150,7 @@ async def _prove(cause: Cause, probe: "_Probe", search: StepSearch, each: int, a
     cause.proven = cause.p_value <= alpha
     if not cause.proven:
         for start, outcome in zip([index] * each + [following] * each, outcomes):
-            if start is not None:  # None: everything was restored, which teaches nothing about the steps
+            if start in search.allowed:  # not for None, where everything was restored, nor for steps left out
                 search.update(start, outcome)
                 probe.history.append((start, outcome))
     cause.explanation = (

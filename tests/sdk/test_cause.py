@@ -389,3 +389,48 @@ def test_searching_in_parallel_finds_the_same_step_in_fewer_rounds(client):
     assert cause.proven
     assert cause.replays <= 60
     assert most == 4
+
+
+
+def two_guilty_steps(client):
+    """A slip at step 2 is rare, but after it, step 6 goes wrong half of the time. Both decided the failure."""
+
+    @fathom_trace(client=client, kind="llm_call")
+    def think(number, state):
+        if number == 2 and random.random() < 0.1:
+            return "shaky"
+        if number == 6 and state == "shaky" and random.random() < 0.5:
+            return "bad"
+        return state
+
+    def agent():
+        state = "good"
+        for number in range(8):
+            state = think(number, state)
+        return "bad" if state == "bad" else "good"
+
+    return failed_recording(agent)
+
+
+@pytest.mark.parametrize("steps, guilty", [(range(0, 6), 2), (range(3, 8), 6)])
+def test_each_of_two_guilty_steps_is_found_by_searching_a_part_of_the_run(client, steps, guilty):
+    cause = find_cause(two_guilty_steps(client), failed, steps=steps, budget=200, seed=1)
+    assert cause.step.index == guilty
+    assert cause.proven
+    assert all(index in steps or index == steps.stop for index, _ in cause.history)
+
+
+def test_the_explanation_says_when_another_step_may_matter_too(client):
+    cause = find_cause(two_guilty_steps(client), failed, steps=range(3, 8), budget=200, seed=1)
+    assert "steps=range(0, 6)" in cause.explanation
+
+
+def test_a_step_that_explains_everything_gets_no_such_note(make_agent):
+    cause = find_cause(failed_recording(make_agent(12, 7, 0.1)), failed, seed=1)
+    assert "range(" not in cause.explanation
+
+
+@pytest.mark.parametrize("steps", [range(5, 99), range(3, 3), [2, 5]])
+def test_steps_to_search_must_be_a_range_of_the_run(client, steps):
+    with pytest.raises(ValueError, match="steps"):
+        find_cause(two_guilty_steps(client), failed, steps=steps)

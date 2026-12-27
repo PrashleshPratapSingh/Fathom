@@ -19,6 +19,7 @@ from math import comb, exp, lgamma, log
 # After it, failure is expected, though a later step can still save the run by luck.
 _REDO = (1.0, 2.0)
 _LATE = (9.0, 1.0)
+_UNKNOWN = (1.0, 1.0)  # if the steps end before the run does, nothing is known about the rate after the jump
 _DECISIVE = 0.5  # prior chance that a single step decides, if nothing is known about the agent
 _DOUBT = 0.1  # and how far from certain any such expectation stays
 _HINT_TRUST = 0.5  # how much of the prior a hint may move; the rest stays spread evenly
@@ -36,6 +37,7 @@ class StepSearch:
     """
 
     def __init__(self, steps: int, costs=None, hints: dict[int, float] | None = None, allowed=None, decisive: float = _DECISIVE):
+        self._late = _UNKNOWN if allowed is not None and max(allowed) < steps - 1 else _LATE
         self.allowed = sorted(allowed) if allowed is not None else list(range(steps))
         self.costs = [float(costs[j]) if costs else 1.0 for j in self.allowed]
         n = len(self.allowed)
@@ -119,8 +121,8 @@ class StepSearch:
                 failed += self._failed[i - 1]
                 passed += self._passed[i - 1]
             a, b = _REDO[0] + failed, _REDO[1] + passed
-            c, d = _LATE[0] + total_failed - failed, _LATE[1] + total_passed - passed
-            scores.append(self._log_prior[i] + _log_beta(a, b) - _log_beta(*_REDO) + _log_beta(c, d) - _log_beta(*_LATE))
+            c, d = self._late[0] + total_failed - failed, self._late[1] + total_passed - passed
+            scores.append(self._log_prior[i] + _log_beta(a, b) - _log_beta(*_REDO) + _log_beta(c, d) - _log_beta(*self._late))
             self._rates.append((a / (a + b), c / (c + d)))
         self._posterior = _normalize(scores)
 
