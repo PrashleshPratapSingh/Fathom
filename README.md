@@ -125,7 +125,8 @@ Started over, 27 of 30 failed runs failed again. So a single step decided at mos
 others, look at the agent's prompt, model or tools rather than for a bad step.
 ```
 
-It costs one replay per model call of each run. With `steps=False` it is a single replay per run, and still gives the limit.
+If every task has its own right answer, look it up by the agent's arguments: `run.args` and `run.kwargs` are there in recordings
+and replays. A survey costs one replay per model call of each run. With `steps=False` it is a single replay per run, and still gives the limit.
 `survey.by_step` lists which kind of step is to blame and how much. `survey.recovered` lists the runs worth a `find_cause`.
 
 The limit is a theorem, not a rule of thumb: if failed runs fail again with rate *R* when started over, at most *(1 − R) / δ*

@@ -118,7 +118,7 @@ class Call:
 
 @dataclass
 class Replay:
-    """How the agent behaved this time."""
+    """How the agent behaved this time. `args` and `kwargs` are what it was called with, as in the recording."""
 
     result: Any = None
     error: BaseException | None = None
@@ -127,6 +127,8 @@ class Replay:
     calls: list[Call] = field(default_factory=list)
     restored: int = 0
     changed_inputs: list[int] = field(default_factory=list)  # restored steps that were called differently
+    args: tuple = ()
+    kwargs: dict = field(default_factory=dict)
 
     @property
     def live(self) -> list[Call]:
@@ -429,7 +431,7 @@ class _ReplaySession(_Session):
         # Nothing lies before the first step. So the agent may take any path from there, as a fixed agent often does.
         self.reached_cut = from_step == 0 and change.output is _NOTHING and not change.input
         self.stop: Stop | None = None
-        self.replay = Replay(from_step=from_step)
+        self.replay = Replay(from_step=from_step, args=recording.args, kwargs=recording.kwargs)
 
     async def run(self) -> Replay:
         outside = _random_state()

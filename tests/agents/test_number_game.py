@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agents.number_game import NumberGame, make_puzzle, solvable
+from agents.number_game import NumberGame, make_puzzle, solvable, survey_games
 from fathom_sdk import record_async
 
 
@@ -69,3 +69,18 @@ def test_puzzles_are_repeatable_varied_and_solvable():
     assert len({str(p) for p in puzzles}) == 40
     assert all(solvable(p.numbers, p.target) for p in puzzles)
     assert all(p.target not in p.numbers for p in puzzles)
+
+
+async def test_a_survey_over_different_puzzles(client):
+    """This player adds whatever is on the table, so it loses the same puzzles every time."""
+    game = NumberGame(client, "http://unused")
+
+    async def ask(messages):
+        numbers = messages[-1]["content"].split("Numbers: ")[1].split(".")[0].split(", ")
+        return reply(int(numbers[0]), "+", int(numbers[1]))
+
+    game.ask = ask
+    survey = await survey_games(game, games=12, parallel=3)
+    sums = sum(sum(p.numbers) == p.target for p in (make_puzzle(seed, size=3 + seed % 2) for seed in range(12)))
+    assert survey.failures == 12 - sums
+    assert survey.repeat_rate == 1

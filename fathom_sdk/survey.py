@@ -106,7 +106,7 @@ async def survey_failures_async(
 
     Args:
         recordings: Failed runs as they came, not chosen by what went wrong in them.
-        failed: Tells a bad outcome from a good one, as in `find_cause`.
+        failed: Tells a bad outcome from a good one, as in `find_cause`. Use `run.args` if the right answer depends on the task.
         steps: False only starts every run over once. That gives the repeat rate and the ceiling, at the lowest cost.
         group: Names the kind of a step, given the recording and the step. It may look at anything that was known
             before the step ran, but not at the step's output: that would blame lucky and unlucky outcomes apart.

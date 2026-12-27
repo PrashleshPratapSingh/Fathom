@@ -5,6 +5,7 @@ the target was reached is a fact. The refund desk mostly repeats its mistakes; t
 mostly has bad luck. A tool that explains failures has to tell the two apart.
 
     python -m agents.number_game --base-url http://127.0.0.1:8080/v1 --puzzle 3
+    python -m agents.number_game --base-url http://127.0.0.1:8080/v1 --survey 30    # play 30, then examine the lost ones
 """
 
 import argparse
@@ -17,7 +18,7 @@ from itertools import combinations
 
 from openai import AsyncOpenAI
 
-from fathom_sdk import FathomClient, fathom_trace, find_cause_async, record_async
+from fathom_sdk import FathomClient, Survey, fathom_trace, find_cause_async, record_async, survey_failures_async
 
 ADVICE = "Think about what is still needed for the target before you move.\n"
 PROMPT = f"""You play a number game. Join the numbers on the table two at a time until one is left.
@@ -139,14 +140,36 @@ def _table(numbers: list[int], target: int) -> str:
     return f"Numbers: {', '.join(map(str, numbers))}. Target: {target}."
 
 
+async def survey_games(game: NumberGame, games: int, parallel: int) -> Survey:
+    """Play different puzzles once each, and find out what the lost games have in common."""
+    slots = asyncio.Semaphore(parallel)
+
+    async def play(puzzle):
+        async with slots:
+            return await record_async(game.play, puzzle.numbers, puzzle.target)
+
+    recordings = await asyncio.gather(*[play(make_puzzle(seed, size=3 + seed % 2)) for seed in range(games)])
+    return await survey_failures_async([r for r in recordings if lost(r)], lost, parallel=parallel)
+
+
+def lost(run) -> bool:
+    numbers, target = run.args
+    return run.result != target
+
+
 async def main():
     parser = argparse.ArgumentParser(description="Play one game, and find the cause if it is lost.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     parser.add_argument("--model", default="local")
     parser.add_argument("--endpoint", default="http://localhost:8000/api/v1", help="Fathom backend")
     parser.add_argument("--puzzle", type=int, default=0)
+    parser.add_argument("--survey", type=int, metavar="GAMES", help="play this many games and survey the lost ones")
+    parser.add_argument("--parallel", type=int, default=4, help="requests at the same time, for a survey")
     args = parser.parse_args()
 
+    if args.survey:
+        print((await survey_games(NumberGame(FathomClient(enabled=False), args.base_url, args.model), args.survey, args.parallel)).explanation)
+        return
     client = FathomClient(endpoint=args.endpoint)
     game, puzzle = NumberGame(client, args.base_url, args.model), make_puzzle(args.puzzle)
     recording = await record_async(game.play, puzzle.numbers, puzzle.target)

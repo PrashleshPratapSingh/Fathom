@@ -212,3 +212,18 @@ def test_the_law_in_numbers():
     assert survey.ceiling(0.05) == 1
     with pytest.raises(ValueError):
         survey.ceiling(0)
+
+
+def test_every_task_can_have_its_own_right_answer(client):
+    @fathom_trace(client=client, kind="llm_call")
+    def add(a, b):
+        return a + b + 1  # always wrong
+
+    def agent(a, *, b):
+        return add(a, b)
+
+    def wrong(run):
+        return run.result != run.args[0] + run.kwargs["b"]
+
+    survey = survey_failures([record(agent, a, b=2) for a in range(5)], wrong)
+    assert survey.repeat_rate == 1
