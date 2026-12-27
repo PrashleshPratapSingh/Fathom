@@ -18,6 +18,7 @@ from statistics import mean
 
 from benchmarks.compare import DECISIVE, METHODS, NO_EFFECT, Answer, World, _finish, _Recording, decisive_step
 from fathom_sdk.cause import find_cause_async
+from fathom_sdk.survey import Survey
 
 DATA = Path(__file__).parent / "data"
 DRAWS = 1000
@@ -89,6 +90,63 @@ def check(rows: list[dict]) -> dict:
         ordered = sorted(values[key])
         result[key] = value, ordered[int(0.025 * len(ordered))], ordered[int(0.975 * len(ordered))]
     return result
+
+
+def blame_by_step(rows) -> dict[str, list[float]]:
+    """Per kind of step, how much it is to blame in each failed run that has it. Grouped as `survey_failures` does."""
+    blame = defaultdict(list)
+    for row in rows:
+        if not row["failed"]:
+            continue
+        starts, made = sorted(map(int, row["replays"])), defaultdict(float)
+        rates = [mean(outcomes) for outcomes in _curve(row)] + [1]
+        for index, redone, kept in zip(starts, rates, rates[1:]):
+            name = row["steps"][index][0]
+            made[f"{name} after {row['steps'][index - 1][0]}" if index else f"{name} (first)"] += kept - redone
+        for name, difference in made.items():
+            blame[name].append(difference)
+    return dict(blame)
+
+
+def one_survey(rows, rng) -> Survey:
+    """What `survey_failures` would have said with a single replay from every model call."""
+    single = [{**row, "replays": {k: [rng.choice(o)] for k, o in row["replays"].items()}} for row in rows if row["failed"]]
+    repeats = [bool(_curve(row)[0][0]) for row in single]
+    return Survey.from_outcomes(repeats, {name: [round(d) for d in values] for name, values in blame_by_step(single).items()})
+
+
+def survey_quality(rounds: int = 1500, runs: int = 40, seed: int = 1) -> dict[str, float]:
+    """How often the survey's statements are wrong, on made-up agents of four steps. Step 1 never matters."""
+    rng, covered, alarms, too_low = random.Random(seed), [], [], []
+    for _ in range(6):
+        tasks = [[0.0 if k == 1 else rng.choice([0, 0, 0.05, 0.2, 0.6, 1]) for k in range(4)] for _ in range(6)]
+        many = _failed_curves(tasks, 40_000, rng)
+        blame = [mean(f[k + 1] - f[k] for f in many) for k in range(4)]
+        limit = ceiling(mean(f[0] for f in many), DECISIVE)
+        for _ in range(rounds // 6):
+            seen = [[int(rng.random() < f) for f in curve] for curve in _failed_curves(tasks, runs, rng)]
+            survey = Survey.from_outcomes([bool(y[0]) for y in seen], {str(k): [y[k + 1] - y[k] for y in seen] for k in range(4)})
+            covered += [step.low - 1e-9 <= blame[int(step.name)] <= step.high + 1e-9 for step in survey.by_step]
+            alarms.append(any(step.matters for step in survey.by_step if step.name == "1"))
+            too_low.append(survey.ceiling(DECISIVE, sure=True) < limit - 0.005)  # `limit` itself comes from a sample
+    return {"interval_covers": mean(covered), "false_alarm": mean(alarms), "limit_too_low": mean(too_low)}
+
+
+def _failed_curves(tasks, count: int, rng) -> list[list[float]]:
+    """Runs that failed, as the true chance of failing before each step and at the end. Step k breaks a run with chance c[k]."""
+    curves = []
+    while len(curves) < count:
+        breaks = rng.choice(tasks)
+        ahead = [0.0]
+        for c in reversed(breaks):
+            ahead.insert(0, 1 - (1 - c) * (1 - ahead[0]))
+        curve, broken = [ahead[0]], False
+        for k, c in enumerate(breaks):
+            broken = broken or rng.random() < c
+            curve.append(1.0 if broken else ahead[k + 1])
+        if broken:
+            curves.append(curve)
+    return curves
 
 
 # ── What the law is good for: how a search should start ──
@@ -173,6 +231,18 @@ def report_natural(rows: list[dict]) -> str:
     return "\n".join(out + [f"| {label} | " + " | ".join(show(r) for r in results.values()) + " |" for label, show in lines])
 
 
+def report_surveys(rows: list[dict]) -> str:
+    out = ["| Agent | Step | Failed runs with it | Blame, all replays | Blame, one survey | p |", "|---|---|---|---|---|---|"]
+    rng = random.Random(0)
+    for setup in dict.fromkeys(row["setup"] for row in rows):
+        mine = [row for row in rows if row["setup"] == setup]
+        failures, full, survey = sum(row["failed"] for row in mine), blame_by_step(mine), one_survey(mine, rng)
+        for step in survey.by_step:
+            all_replays = sum(full[step.name]) / failures
+            out.append(f"| {setup} | {step.name} | {step.runs} of {failures} | {all_replays:.1%} | {step.blame:.0%} ({step.low:.0%}–{step.high:.0%}) | {step.p_value:.2g} |")
+    return "\n".join(out)
+
+
 def report_searches(rows: list[dict]) -> str:
     lines = compare_searches(rows)
     found, silent = (len(lines[0][key]) // lines[0]["repeats"] for key in ("found", "silent"))
@@ -197,6 +267,13 @@ def main():
     print("## Unselected runs of a real model\n")
     print(f"{sum(not row['exact'] for row in rows)} of {len(rows)} runs not restored exactly. 95% intervals over tasks.\n")
     print(report_natural(rows))
+    print("\n## Which kind of step is to blame\n")
+    print(report_surveys(rows))
+    quality = survey_quality()
+    print(
+        f"\nOn made-up agents with 40 failed runs each, a survey's 95% intervals held the truth {quality['interval_covers']:.1%} of the time, "
+        f"a step that never matters was named {quality['false_alarm']:.1%} of the time, and the sure limit was too low {quality['limit_too_low']:.1%} of the time."
+    )
     print("\n## Searching the failed ones for a decisive step\n")
     print(report_searches(rows))
     print("\n## Published results of agents on frontier models (tau2-bench)\n")

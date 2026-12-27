@@ -30,7 +30,8 @@ debugger that **runs your agent again** from different steps and measures how th
 
 | You have | Fathom gives you |
 |---|---|
-| An agent that fails sometimes, and nobody knows why | `find_cause`: the step that decided it, tested on fresh replays |
+| Many failed runs, and no idea where to start | `survey_failures`: whether single steps can be to blame at all, and which kind of step is |
+| One failed run that nobody understands | `find_cause`: the step that decided it, tested on fresh replays |
 | A new prompt, model or code change that "looks better" | `prove_fix`: failure rates with and without the change, and whether the gap could be luck |
 | A bug that must not come back | `fail_rate`: the recorded failure as an ordinary test in CI |
 | A question like "what if step 3 had got other input?" | A web UI where you edit a step's input and rewind the run from there |
@@ -96,7 +97,39 @@ Doing 'pick_tool' (steps[0]) again, the run failed 5 of 13 times. Keeping it and
 follows, it failed 13 of 13 times. So this step decided the failure.
 ```
 
-Async agents work the same way with `record_async`, `find_cause_async` and `prove_fix_async`.
+Async agents work the same way with `record_async`, `find_cause_async` and `prove_fix_async`. Pass `parallel=8` to any of these
+functions to run several replays at once.
+
+### Trace OpenAI or Anthropic calls with one line
+
+```python
+from openai import OpenAI
+from fathom_sdk import trace_model
+
+llm = trace_model(OpenAI(), client=client)  # every call through llm is now a step, streamed ones too
+```
+
+This covers the model calls. Tools still need `@fathom_trace`, above all those that write.
+
+### Start with a survey when you have many failures
+
+```python
+from fathom_sdk import survey_failures
+
+survey = survey_failures(recordings, failed, parallel=8)  # failed runs as they came, not hand-picked
+print(survey.explanation)
+```
+
+```text
+Started over, 27 of 30 failed runs failed again. So a single step decided at most 48% of these failures. For the
+others, look at the agent's prompt, model or tools rather than for a bad step.
+```
+
+It costs one replay per model call of each run. With `steps=False` it is a single replay per run, and still gives the limit.
+`survey.by_step` lists which kind of step is to blame and how much. `survey.recovered` lists the runs worth a `find_cause`.
+
+The limit is a theorem, not a rule of thumb: if failed runs fail again with rate *R* when started over, at most *(1 − R) / δ*
+of them contain a step that raised the chance of failing by *δ*. See [How it works](#how-it-works).
 
 ### Steps that change something
 
@@ -156,6 +189,11 @@ flowchart LR
 4. **Prove.** Fresh replays compare "redo this step" with "keep it, redo the rest" in an exact test. A step that makes no
    difference is called proven at most 5% of the time, whatever the search believed.
 
+**Why a survey can rule steps out.** While an agent runs, its chance of failing moves up and down from step to step, but on
+average it goes nowhere: it is a martingale, like a fair game. So if the failures of an agent nearly always come back, no step can
+have moved that chance much, however suspicious one looks in the trace. The [draft paper](paper/fathom.tex) has the proof, and
+[a test](tests/benchmarks/test_laws.py) checks it in exact arithmetic on random agents.
+
 [ARCHITECTURE.md](ARCHITECTURE.md) explains every part. The statistics are in the draft paper, [paper/fathom.tex](paper/fathom.tex).
 
 ## Results
@@ -210,8 +248,8 @@ Full tables: [real model](benchmarks/results/real.md), [simulation](benchmarks/r
 
 - You must be able to tell a bad outcome from a good one in code: `failed(run)`.
 - Your agent must be able to run again, on your machine or in a test environment. A log alone cannot be replayed.
-- Replays cost model calls: at most 100 replays per search by default, set with `budget`. They run one after another, so a search
-  on a slow model takes minutes.
+- Replays cost model calls: at most 100 replays per search by default, set with `budget`. Use `parallel` if your
+  model allows several requests at once. Agents that draw from Python's `random` are still replayed one at a time.
 - A "step" includes the untraced code up to the next traced step.
 - asyncio tasks, threads and `ThreadPoolExecutor` are followed. Other processes, other pools and other event loops such as
   uvloop are not: a write in another process would really happen.
@@ -238,10 +276,10 @@ Copy [.env.example](.env.example) to `.env` and fill in what you need. `.env` is
 ## Project layout
 
 ```text
-fathom_sdk/    the Python library: record, replay, find_cause, prove_fix
+fathom_sdk/    the Python library: record, replay, survey_failures, find_cause, prove_fix
 backend/       FastAPI server and PostgreSQL storage
 frontend/      web UI in React and TypeScript
-agents/        two example agents: a trip planner, and a refund desk for a real model
+agents/        example agents: a trip planner, and a refund desk and a number game for a real model
 benchmarks/    the experiments behind the results, with their data
 paper/         draft of the paper
 tests/         tests of the library, the agents and the benchmarks
@@ -260,9 +298,9 @@ To run the refund agent on a real model, start any OpenAI-compatible server, `pi
 
 ### What comes next
 
-- One-line setup for OpenAI and LangChain agents, without decorators
-- Replays in parallel, with a time limit
 - Results on more models and on agents written by others
+- One-line setup for LangChain agents
+- Surveys in the web UI
 
 Bug reports and pull requests are welcome.
 

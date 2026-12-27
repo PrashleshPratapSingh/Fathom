@@ -22,6 +22,7 @@ process that owns the agent (`serve_replays`) takes it, runs it, and reports wha
 | File | What it does |
 |---|---|
 | `tracer.py` | `@fathom_trace`: turns a sync or async function, or a generator, into a step |
+| `model.py` | `trace_model`: wraps the calls of an OpenAI- or Anthropic-style client, so they need no decorator |
 | `streams.py` | Passes a traced generator's pieces on. Under `record` it is read to the end first, so it is one finished step |
 | `threads.py` | Carries a recording or replay into threads and asyncio tasks the agent starts, so writes are held back there too |
 | `state.py` | Copies an agent that is an object, so every replay starts with the memory the recording started with |
@@ -33,7 +34,8 @@ process that owns the agent (`serve_replays`) takes it, runs it, and reports wha
 | `replay.py` | `record`, `Recording.replay`, `certify`, `save` and `load` |
 | `codec.py` | Exact save format for step outputs. Refuses what it cannot restore |
 | `search.py` | The statistics: `StepSearch` and the exact test. No I/O |
-| `attempt.py` | One replay and its verdict. Runs it again if the model could not be reached |
+| `attempt.py` | Replays and their verdicts, one by one or side by side. Runs one again if the model could not be reached |
+| `survey.py` | `survey_failures`: whether single steps can be to blame at all, and which kind of step is |
 | `cause.py` | `find_cause`: search, then proof on fresh replays |
 | `fix.py` | `prove_fix` and `fail_rate` |
 | `publish.py` | Sends causes and replays to the backend, and serves rewinds |
@@ -50,15 +52,31 @@ process that owns the agent (`serve_replays`) takes it, runs it, and reports wha
    A proof with a stopped replay in it proves nothing: leaving that replay out would bias the comparison.
 4. Python's and NumPy's global random state is restored before the cut and fresh after it.
 5. If the agent calls something unrecorded before the cut, the replay fails with an error. It never guesses.
+6. With `parallel`, ordinary agents run in threads and async ones in their own loop. If the recorded run drew from
+   Python's or NumPy's random generator, replays run one at a time, because rule 4 needs the generator for itself.
 
 `certify()` restores all steps while running the code between them, and says whether the result is the same.
+
+### Surveying many failures
+
+While an agent runs, its chance of failing moves from step to step with no tendency up or down: it is a martingale. Two
+facts about *failed* runs follow; the proofs are in the paper, and `tests/benchmarks/test_laws.py` checks them in exact arithmetic.
+
+- If failed runs, started over, fail again with rate R, at most (1 − R)/δ of them have a step that raised the chance
+  of failing by δ or more.
+- The average blame of a kind of step is its average squared effect over all runs, divided by the failure rate. So it is
+  never negative, and over all steps it adds up to 1 − R.
+
+`survey_failures` replays each failed run once from every model call. The difference between the two sides of a step, averaged
+over the runs, estimates its blame. An exact sign-flip test, corrected for the number of kinds, says whether it matters.
 
 ### Finding the cause
 
 Let f(j) be the chance of failure when everything from step j on is redone. With one decisive step k, f is lower up
 to k and higher after it. `StepSearch` holds a probability for each k and for "no step", integrates out both rates
 under Beta priors, and chooses each next replay by expected information per model call. `find_cause` stops at 95%
-or when the budget runs out. It then compares f(k) with f(k+1) on new replays with a one-sided Fisher test at 4%. If that
+or when the budget runs out. For "no step" it also needs the replays alone to speak against every step 20 to 1. Otherwise
+a low expectation (`decisive`) would prove itself, and most of the rare guilty steps would be missed. It then compares f(k) with f(k+1) on new replays with a one-sided Fisher test at 4%. If that
 fails, its replays go into the search, and a second proof at 1% may follow. Together they err at most 5% of the time.
 
 ## Backend: `backend/app/`
@@ -105,3 +123,5 @@ book, in `frontend/tailwind.config.js`. Colour always comes with the word for it
 `collect.py` runs the refund agent on a real model, keeps failed runs and measures f(j) for every step.
 `compare.py` lets each method search those runs and scores the step it blames.
 `fixes.py` tests changes to that agent with `prove_fix`.
+`natural.py` collects runs of three agents as they come, without choosing or planting anything.
+`laws.py` checks the statements about sets of failures on those runs, and applies them to published benchmark results.
