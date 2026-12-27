@@ -41,6 +41,7 @@ class StepSearch:
         n = len(self.allowed)
         total = sum(hints.get(j, 0.0) for j in self.allowed) if hints else 0.0
         decisive = min(max(decisive, _DOUBT), 1 - _DOUBT)
+        self._odds_against = (1 - decisive) / decisive
         prior = [
             decisive * ((1 - _HINT_TRUST) / n + _HINT_TRUST * hints.get(j, 0.0) / total if total else 1 / n)
             for j in self.allowed
@@ -58,6 +59,18 @@ class StepSearch:
         """The most likely decisive step (None for "no single step") and its probability."""
         i = max(range(len(self._posterior)), key=self._posterior.__getitem__)
         return (self.allowed[i - 1] if i else None), self._posterior[i]
+
+    def is_settled(self, confidence: float) -> bool:
+        """Whether the search may stop.
+
+        For a step, it must be this likely overall. For "no single step", the replays themselves must also speak
+        against every step by the same margin. Otherwise a low expectation would become its own proof, and
+        most of the rare guilty steps would be missed.
+        """
+        step, sure = self.best()
+        if sure < confidence or not sum(self._failed) + sum(self._passed):
+            return False
+        return step is not None or (1 - sure) / sure * self._odds_against <= 1 - confidence
 
     def posterior(self) -> dict[int | None, float]:
         return dict(zip([None, *self.allowed], self._posterior))

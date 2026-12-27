@@ -97,7 +97,7 @@ async def find_cause_async(
 async def _attempt(recording, probe: "_Probe", search: StepSearch, budget: int, confidence: float, alpha: float) -> Cause:
     """Search until sure enough, then try to prove it."""
     reserve = min(20, budget // 3)
-    while probe.count < budget - reserve and (search.best()[1] < confidence or not probe.history):
+    while probe.count < budget - reserve and not search.is_settled(confidence):
         indices = search.next_probes(min(probe.parallel, budget - reserve - probe.count))
         for index, outcome in zip(indices, await probe.fail(indices)):
             if outcome is not None:

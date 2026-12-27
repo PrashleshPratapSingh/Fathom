@@ -139,3 +139,25 @@ def test_planning_ahead_teaches_nothing():
     before = search.posterior()
     assert search.next_probes(4)[0] == search.next_probe()
     assert search.posterior() == before
+
+
+def test_no_step_is_concluded_from_evidence_and_not_from_a_low_expectation():
+    """Where guilty steps are rare, being 95% sure that there is none would still miss many of them."""
+    found = 0
+    for seed in range(100):
+        search, rng = StepSearch(12, decisive=0.15), random.Random(seed)
+        for _ in range(100):
+            if search.is_settled(0.95):
+                break
+            step = search.next_probe()
+            search.update(step, rng.random() < planted(6, 0.45)(step))
+        found += search.best()[0] == 6
+    assert found >= 80
+
+
+def test_a_step_is_named_only_when_it_is_likely_overall():
+    search = StepSearch(12, decisive=0.1)
+    assert not search.is_settled(0.5)  # nothing was tried yet
+    for _ in range(3):
+        search.update(0, True)
+    assert search.best()[0] is None
