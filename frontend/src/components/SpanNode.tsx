@@ -8,7 +8,7 @@ import { ToneMark } from './ToneMark';
 export const SpanNode: React.FC<{ data: DagNodeData }> = ({ data }) => {
   const { step, note, isDecisive, isHorizontal, isSelected, isDevMode, onSelect } = data;
   const ground =
-    step.role === 'origin' ? (isDecisive ? 'bg-flare' : 'bg-ocher') : isSelected ? 'bg-water' : 'bg-white';
+    step.role === 'origin' ? (isDecisive ? 'bg-sunk text-on-sunk' : 'bg-land') : isSelected ? 'bg-shallow' : 'bg-deep';
 
   return (
     <div className="h-full w-full">

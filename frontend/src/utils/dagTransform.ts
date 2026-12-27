@@ -71,7 +71,7 @@ export function toEdges(version: Version): Edge[] {
   const byId = new Map(version.steps.map((step) => [step.span.id, step]));
   const edge = (from: string, to: string, isLink: boolean): Edge => {
     const isBad = byId.get(to)!.role === 'after' && byId.get(from)!.role !== null;
-    const color = !isBad ? '#4A514E' : byId.get(to)!.tone === 'failure' ? '#E8623A' : '#DDB02F';
+    const color = !isBad ? 'var(--soft)' : byId.get(to)!.tone === 'failure' ? 'var(--sunk)' : 'var(--amber)';
     return {
       id: `${isLink ? 'link' : 'parent'}-${from}-${to}`,
       source: from,

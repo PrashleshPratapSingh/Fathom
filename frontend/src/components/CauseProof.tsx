@@ -8,11 +8,11 @@ interface CauseProofProps {
 }
 
 const Rate: React.FC<{ label: string; share: number }> = ({ label, share }) => (
-  <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-end gap-x-4 split:grid-cols-[13rem_minmax(0,1fr)_5.5rem] split:items-center">
+  <div className="grid grid-cols-[minmax(0,1fr)_6.25rem] items-end gap-x-4 split:grid-cols-[13rem_minmax(0,1fr)_6.25rem] split:items-center">
     <dt className="col-span-2 split:col-span-1">{label}</dt>
     <dd className="contents">
-      <span aria-hidden="true" className="h-6 bg-moss">
-        <span className="block h-full bg-flare" style={{ width: `${share * 100}%` }} />
+      <span aria-hidden="true" className="h-6 bg-home">
+        <span className="block h-full bg-sunk" style={{ width: `${share * 100}%` }} />
       </span>
       <span className="font-semibold">{asPercent(share)} failed</span>
     </dd>
@@ -29,7 +29,7 @@ export const CauseProof: React.FC<CauseProofProps> = ({ cause, stepNumber }) => 
         <Rate label={`Redo step ${stepNumber} as well`} share={cause.fail_rate_redone} />
       </dl>
       {cause.p_value !== null && (
-        <p className="mt-3 max-w-[65ch] text-small text-ink-soft">
+        <p className="mt-3 max-w-[65ch] text-small text-soft">
           {cause.proven
             ? `If this step made no difference, a gap this big would show up in ${atMostPercent(cause.p_value)} of such tests.`
             : `This gap could be luck: a test finds one this big up to ${asPercent(cause.p_value)} of the time when the step makes no difference.`}

@@ -25,7 +25,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({ version, selectedId, isDevMode, o
 
   return (
     <div className="flex h-full min-h-[420px] flex-col">
-      <div className="min-h-0 flex-1 bg-water-light">
+      <div className="min-h-0 flex-1 bg-mid">
         <ReactFlow
           key={version.id}
           nodes={nodes}
@@ -49,7 +49,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({ version, selectedId, isDevMode, o
         </ReactFlow>
       </div>
       {version.links.length > 0 && (
-        <p className="pt-3 text-small text-ink-soft">Solid lines show which step started which. Dashed lines show data passed between steps.</p>
+        <p className="pt-3 text-small text-soft">Solid lines show which step started which. Dashed lines show data passed between steps.</p>
       )}
     </div>
   );

@@ -34,9 +34,9 @@ export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectR
   const visible = runs.filter((run) => matches[filter](run) && run.name.toLowerCase().includes(query));
 
   return (
-    <div className="flex h-full flex-col bg-water">
+    <div className="flex h-full flex-col bg-land">
       <div className="px-5 pb-4 pt-6">
-        <h1 className="text-title font-bold">Fathom</h1>
+        <h1 className="text-headline font-bold tracking-tight">Fathom</h1>
         <input
           type="search"
           aria-label="Search runs by name"
@@ -53,7 +53,7 @@ export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectR
               aria-pressed={filter === key}
               onClick={() => setFilter(key)}
               className={`border-b-2 py-1 ${
-                filter === key ? 'border-ink font-semibold' : 'border-transparent hover:border-ink-soft'
+                filter === key ? 'border-ink font-semibold' : 'border-transparent hover:border-soft'
               }`}
             >
               {key === 'all' ? 'All' : key === 'failed' ? 'Failed' : 'Rewound'} {runs.filter(matches[key]).length}
@@ -75,7 +75,7 @@ export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectR
                     aria-current={isSelected ? 'true' : undefined}
                     onClick={() => onSelectRun(run.id)}
                     className={`w-full px-5 py-3 text-left focus-visible:outline-offset-[-3px] ${
-                      isSelected ? 'bg-white' : 'hover:bg-water-dark'
+                      isSelected ? 'bg-deep' : 'hover:bg-tidal'
                     }`}
                   >
                     <span className="line-clamp-2 font-semibold">{run.name}</span>

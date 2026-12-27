@@ -111,7 +111,7 @@ export const RewindEditor: React.FC<RewindEditorProps> = ({ span, isDevMode, onC
       </div>
 
       {error && (
-        <p id={`${id}-error`} role="alert" className="mt-3 break-words text-small font-semibold text-flare-text">
+        <p id={`${id}-error`} role="alert" className="mt-3 break-words text-small font-semibold text-sunk">
           {error}
         </p>
       )}

@@ -27,7 +27,7 @@ export const KeyForm: React.FC<{ wasRefused: boolean; onSubmit: (key: string) =>
         className="field"
       />
       {wasRefused && (
-        <p id="access-key-error" role="alert" className="mt-2 text-small font-semibold text-flare-text">
+        <p id="access-key-error" role="alert" className="mt-2 text-small font-semibold text-sunk">
           The server did not accept this key.
         </p>
       )}

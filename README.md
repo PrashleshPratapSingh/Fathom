@@ -12,7 +12,9 @@
 
 </div>
 
-![A failed run in Fathom: the step that decided the failure, and the replays that prove it](docs/screenshot.png)
+![A failed run drawn as a voyage of 11 steps. Started again at step 5, 19 of 20 replays come home. Started at step 6, all 20 sink. So step 5 decided the failure](docs/voyage.gif)
+
+*A real run of an agent with 11 steps. Each small ship is one real replay. Open `site/index.html` to steer the ship yourself.*
 
 ## What is Fathom
 
@@ -50,7 +52,10 @@ pip install -e .
 python -m agents.trip_planner --serve   # a small agent that sometimes books a full hotel
 ```
 
-Open the link it prints. You see the failed run, the step that decided it, and the replays that prove it. Choose a step, press
+![The web UI of Fathom: a chart of the failed run, the step that decided it, and the replays that prove it](docs/screenshot.png)
+
+Open the link it prints. You see the failed run, the step that decided it, and the replays that prove it. Click another step on the
+chart to see how the replays from there ended. Choose a step, press
 **Edit and rewind**, and the agent on your machine really runs again with your input. Rewinding works for as long as the demo
 keeps running; after that the runs can still be read.
 

@@ -10,15 +10,15 @@ interface SegmentedProps<T extends string> {
 /** A row of mutually exclusive choices. Used for the reading mode, the view and the run version. */
 export function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
   return (
-    <div role="group" aria-label={label} className="flex max-w-full overflow-x-auto rounded border border-ink">
+    <div role="group" aria-label={label} className="flex max-w-full overflow-x-auto rounded-full border border-ink">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-small font-semibold -outline-offset-2 focus-visible:outline-offset-[-4px] ${
-            option.value === value ? 'bg-ink text-white focus-visible:outline-white' : 'hover:bg-water-light'
+          className={`shrink-0 whitespace-nowrap px-4 py-1.5 text-small font-semibold -outline-offset-2 focus-visible:outline-offset-[-4px] ${
+            option.value === value ? 'bg-ink text-deep focus-visible:outline-deep' : 'hover:bg-mid'
           }`}
         >
           {option.label}

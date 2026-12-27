@@ -13,12 +13,21 @@ interface DepthChartProps {
 }
 
 const LAYER_FILL: Record<Tone, string> = {
-  pass: 'fill-moss',
-  warning: 'fill-ocher',
-  failure: 'fill-flare',
-  unchecked: 'fill-white stroke-ink-soft',
-  running: 'fill-water-dark stroke-ink',
-  held: 'fill-white stroke-ink-soft [stroke-dasharray:4_3]',
+  pass: 'fill-home',
+  warning: 'fill-amber',
+  failure: 'fill-sunk',
+  unchecked: 'fill-deep stroke-soft',
+  running: 'fill-shoal stroke-ink',
+  held: 'fill-deep stroke-soft [stroke-dasharray:4_3]',
+};
+
+const NUMBER_FILL: Record<Tone, string> = {
+  pass: 'fill-deep',
+  warning: 'fill-on-amber',
+  failure: 'fill-on-sunk',
+  unchecked: 'fill-ink',
+  running: 'fill-ink',
+  held: 'fill-ink',
 };
 
 function ticks(total: number, height: number): number[] {
@@ -75,13 +84,13 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
           <p className="mb-4 text-small">The counts are replays that kept everything before that step and redid the rest.</p>
         ) : (
           <p className="mb-4 flex max-w-[65ch] flex-wrap items-center gap-x-1.5 text-small">
-            Each square is one replay that kept everything before that step and redid the rest:
+            Each square is one replay from that step on:
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="h-2.5 w-2 bg-flare" />
+              <span aria-hidden="true" className="h-2.5 w-2 bg-sunk" />
               failed,
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="h-2.5 w-2 bg-moss" />
+              <span aria-hidden="true" className="h-2.5 w-2 bg-home" />
               worked.
             </span>
           </p>
@@ -90,22 +99,22 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
         <svg width={width} height={height} aria-hidden="true" className="shrink-0 overflow-visible">
           <defs>
             <pattern id="after-origin" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <rect width="8" height="8" className="fill-flare-light" />
-              <rect width="4" height="8" className="fill-flare" />
+              <rect width="8" height="8" className="fill-sunk-soft" />
+              <rect width="4" height="8" className="fill-sunk" />
             </pattern>
           </defs>
 
-          <rect x={AXIS} width={core} height={height} className="fill-water-light" />
+          <rect x={AXIS} width={core} height={height} className="fill-mid" />
           {timing !== 'none' &&
             ticks(total, height).map((t) => (
               <g key={t}>
-                <line x1={AXIS - 6} x2={AXIS} y1={y(t)} y2={y(t)} className="stroke-ink-soft" />
+                <line x1={AXIS - 6} x2={AXIS} y1={y(t)} y2={y(t)} className="stroke-soft" />
                 <text
                   x={AXIS - 10}
                   y={y(t)}
                   dy={t === 0 ? '0.8em' : y(t) > height - 8 ? '0' : '0.35em'}
                   textAnchor="end"
-                  className="fill-ink-soft text-[12px]"
+                  className="fill-soft text-[12px]"
                 >
                   {tickLabel(t, total)}
                 </text>
@@ -125,11 +134,11 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                 <polyline
                   key={step.span.id}
                   points={`${from},${at} ${edge},${at} ${width},${(i + 0.5) * row}`}
-                  className="fill-none stroke-ink-soft"
+                  className="fill-none stroke-soft"
                 />
               );
             }
-            const fill = step.role !== 'origin' ? 'fill-water' : isDecisive(step, version) ? 'fill-flare' : 'fill-ocher';
+            const fill = step.role !== 'origin' ? 'fill-shallow' : isDecisive(step, version) ? 'fill-sunk' : 'fill-land';
             return (
               <polygon
                 key={step.span.id}
@@ -154,7 +163,7 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                   width={laneWidth - (step.role === 'origin' && step.lane === lanes - 1 ? 1 : 2) - inset * 2}
                   height={Math.max(2, thickness - 1 - inset * 2)}
                   strokeWidth={isOutlined ? 1.5 : 0}
-                  className={isCause ? (cause.proven ? 'fill-flare' : 'fill-ocher') : LAYER_FILL[step.tone]}
+                  className={isCause ? (cause.proven ? 'fill-sunk' : 'fill-amber') : LAYER_FILL[step.tone]}
                   style={step.role === 'after' && step.tone === 'failure' ? { fill: 'url(#after-origin)' } : undefined}
                 />
                 {thickness >= 18 && laneWidth >= 18 && step.role !== 'after' && (
@@ -163,7 +172,7 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                     y={top + thickness / 2}
                     dy="0.35em"
                     textAnchor="middle"
-                    className={`text-small font-semibold ${step.tone === 'pass' ? 'fill-white' : 'fill-ink'}`}
+                    className={`text-small font-semibold ${NUMBER_FILL[isCause ? (cause.proven ? 'failure' : 'warning') : step.tone]}`}
                   >
                     {step.number}
                   </text>
@@ -180,11 +189,11 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
             const isRewound = step.span.id === version.rewoundId;
             const ground = isOrigin
               ? isDecisive(step, version)
-                ? 'bg-flare'
-                : 'bg-ocher'
+                ? 'bg-sunk text-on-sunk'
+                : 'bg-land'
               : isSelected
-                ? 'bg-water'
-                : 'border-b border-rule hover:bg-water-light';
+                ? 'bg-shallow'
+                : 'border-b border-line hover:bg-mid';
             const excerpt = row >= 84 && step.tone !== 'held' ? explanationOf(step.span) : null;
             return (
               <li key={step.span.id} id={`step-${step.number}`} style={{ height: row }}>
@@ -223,7 +232,7 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
         </ol>
       </div>
       {timing !== 'measured' && (
-        <p className="mt-4 max-w-[60ch] text-small text-ink-soft" style={{ paddingLeft: AXIS }}>
+        <p className="mt-4 max-w-[60ch] text-small text-soft" style={{ paddingLeft: AXIS }}>
           {timing === 'none'
             ? 'This run has no timings, so every step is drawn the same size.'
             : 'Start times were not recorded, so each step is drawn right after the one it follows.'}

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { DagResponse, RootCauseAttribution, SpanResponse } from '../src/types/api';
 import { atMostPercent } from '../src/utils/format';
 import { buildVersions, describeVersion, noteFor, whyNoRewind } from '../src/utils/trace';
+import { endingOf, fleetOf } from '../src/utils/voyage';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const REPLAYED_AT = Date.parse('2026-01-02T09:30:00Z');
@@ -183,4 +184,31 @@ test('a proven cause that leaves many failures says that an earlier step may mat
 test('the first step has nothing before it to look at', () => {
   const first = { ...CAUSE, span_id: 'pipeline', fail_rate_redone: 0.5 };
   assert.doesNotMatch(describeVersion(buildVersions(dag(RUN, first))[0], name).detail!, /earlier step/);
+});
+
+const FOUND = { method: 'replay', span_id: 'plan', proven: true, restarts: { plan: [3, 20], search: [60, 60], send: [1, 200] } } as const;
+
+test('a run with a cause ends on the reef, a run that passed ends at home', () => {
+  const checked = RUN.map((s) => ({ ...s, effective_verdict: 'pass' as const }));
+  assert.equal(endingOf(buildVersions(dag(RUN, FOUND as never))[0], 'failed'), 'lost');
+  assert.equal(endingOf(buildVersions(dag(RUN))[0], 'failed'), 'lost');
+  assert.equal(endingOf(buildVersions(dag(checked))[0], 'completed'), 'home');
+  assert.equal(endingOf(buildVersions(dag(RUN))[0], 'completed'), 'open', 'nobody has said yet how it went');
+});
+
+test('a rewind is not lost only because the original run was', () => {
+  const rewind = buildVersions(dag([...RUN, ...REPLAY]))[1];
+  assert.equal(endingOf(rewind, 'failed'), 'open');
+});
+
+test('each replay is one ship, and a large number of them keeps its proportions', () => {
+  const count = (failed: number, tried: number) => {
+    const fleet = fleetOf({ failed, tried });
+    return [fleet.filter((lost) => lost).length, fleet.length];
+  };
+  assert.deepEqual(count(3, 20), [3, 20]);
+  assert.deepEqual(count(100, 200), [20, 40]);
+  assert.deepEqual(count(1, 200), [1, 40], 'the one that failed must not vanish');
+  assert.deepEqual(count(199, 200), [39, 40], 'nor the one that worked');
+  assert.deepEqual(count(200, 200), [40, 40]);
 });

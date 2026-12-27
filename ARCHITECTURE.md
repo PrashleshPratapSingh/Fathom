@@ -109,18 +109,21 @@ says that it is only that.
 ## UI: `frontend/src/`
 
 `utils/trace.ts` turns the answer of `/dag` into versions (the original run and each rewind), `utils/dagTransform.ts`
-lays out the graph, `components/` draws. `Restarts` shows the replays from a step as squares, failed ones first. "Plain language" and "Developer" show the same facts with different words.
+lays out the graph, `components/` draws. `SeaChart` draws the run as a voyage: each point is a step,
+and each ship is a replay from the chosen step that ends in the harbour (worked) or on the reef (failed). Its geometry is in `utils/voyage.ts`.
+`Restarts` shows the same replays as squares, failed ones first. "Plain language" and "Developer" show the same facts with different words.
 
-Colours are combination 341 from Sanzo Wada's *A Dictionary of Color Combinations*, plus Yellow Ocher from the same
-book, in `frontend/tailwind.config.js`. Colour always comes with the word for it.
+The web UI and the website share one look, a printed sea chart, with day and night colours. The UI has them in `src/index.css`, the
+website at the top of its page. Colour always comes with the word for it, and text has a contrast of at least 4.5 to 1.
 
-| Token | Name | Hex | Use |
-|---|---|---|---|
-| `moss` | Cossack Green | `#24521D` | Passed |
-| `flare` | Grenadine Pink | `#E8623A` | Failed; a solid block is the step that decided it |
-| `ocher` | Yellow Ocher | `#DDB02F` | Warning |
-| `water` | Light Glaucous Blue | `#A3CADD` | Run list, selected step |
-| `ink` | Deep Slate Olive | `#1E201E` | Text, borders, main buttons |
+| Token | On a sea chart | Day | Night | Use |
+|---|---|---|---|---|
+| `land` | Land | `#F3D27C` | `#3D3820` | Run list |
+| `tidal`, `shoal`, `shallow`, `mid`, `deep` | From the beach to deep water | `#A8C48B` to `#F7FBFC` | `#2C4334` to `#071822` | Surfaces, selected step |
+| `home` | Harbour | `#0A6283` | `#6FD0F0` | Worked, passed |
+| `sunk` | Warnings to sailors | `#C4106F` | `#FF62B0` | Failed; a solid block is the step that decided it |
+| `amber` | | `#DDA92A` | `#E3B341` | Warning |
+| `ink` | Coastline | `#11222C` | `#EAF3F6` | Text, borders, main buttons |
 
 ## Benchmark: `benchmarks/`
 
@@ -135,5 +138,6 @@ book, in `frontend/tailwind.config.js`. Colour always comes with the word for it
 
 ## Website: `site/`
 
-One page without a build step. The run at the top is run 1011 of `benchmarks/data/runs.jsonl`, with its measured replays. Each thread in
-the picture is one replay, and each small square further down is one counted case. `tests/test_site.py` checks the numbers against the results.
+One page without a build step. The run at the top is run 1011 of `benchmarks/data/runs.jsonl`, with its measured replays. The text on
+the left moves the ship; visitors can also drag it or use the arrow keys. Each ship is one replay or one counted case. The depths are
+drawn with WebGL, everything that moves on a 2D canvas above them. `tests/test_site.py` checks the numbers against the results.

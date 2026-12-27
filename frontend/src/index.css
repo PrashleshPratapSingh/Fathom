@@ -1,4 +1,4 @@
-@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource-variable/geologica/slnt.css';
 @import '@fontsource-variable/spline-sans-mono';
 
 @tailwind base;
@@ -6,6 +6,47 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: light;
+    --land: #f3d27c;
+    --land-soft: #fbf0d0;
+    --tidal: #a8c48b;
+    --shoal: #74b9d6;
+    --shallow: #a9d5e6;
+    --mid: #d3eaf2;
+    --deep: #f7fbfc;
+    --ink: #11222c;
+    --soft: #3a505b;
+    --line: #c4dbe4;
+    --home: #0a6283;
+    --sunk: #c4106f;
+    --sunk-soft: #fbe1ee;
+    --on-sunk: #ffffff;
+    --amber: #dda92a;
+    --on-amber: #11222c;
+    --warn: #6b4c00;
+  }
+
+  :root[data-light='night'] {
+    color-scheme: dark;
+    --land: #3d3820;
+    --land-soft: #322e1c;
+    --tidal: #2c4334;
+    --shoal: #1c5a78;
+    --shallow: #123f57;
+    --mid: #0c2a3c;
+    --deep: #071822;
+    --ink: #eaf3f6;
+    --soft: #9db8c4;
+    --line: #234657;
+    --home: #6fd0f0;
+    --sunk: #ff62b0;
+    --sunk-soft: #40162d;
+    --on-sunk: #1c0310;
+    --amber: #e3b341;
+    --warn: #f0cd72;
+  }
+
   html,
   body,
   #root {
@@ -13,50 +54,75 @@
   }
 
   body {
-    @apply bg-white font-sans text-base text-ink antialiased;
+    @apply bg-deep font-sans text-base text-ink antialiased;
   }
 
   :focus-visible {
-    outline: 2px solid theme('colors.ink.DEFAULT');
+    outline: 2px solid theme('colors.ink');
     outline-offset: 2px;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: theme('colors.ink.soft') transparent;
+    scrollbar-color: theme('colors.soft') transparent;
   }
 
   ::selection {
-    background: theme('colors.water.DEFAULT');
+    background: theme('colors.shallow');
   }
 }
 
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center rounded border border-ink bg-white px-3 py-1.5 text-small font-semibold text-ink;
+    @apply inline-flex items-center justify-center rounded-full border border-ink bg-deep px-4 py-1.5 text-small font-semibold text-ink;
   }
   .btn:hover:not(:disabled) {
-    @apply bg-water-light;
+    @apply bg-mid;
   }
   .btn:disabled {
-    @apply cursor-not-allowed border-rule text-ink-soft;
+    @apply cursor-not-allowed border-line text-soft;
   }
   .btn-main {
-    @apply bg-ink text-white;
+    @apply bg-ink text-deep;
   }
   .btn-main:hover:not(:disabled) {
-    @apply bg-ink-soft;
+    @apply bg-soft;
   }
   .btn-main:disabled {
-    @apply bg-water-light;
+    @apply bg-mid;
   }
   .link {
-    @apply rounded-sm py-1 text-small font-semibold underline decoration-water-dark decoration-2 underline-offset-4;
+    @apply rounded-sm py-1 text-small font-semibold underline decoration-shoal decoration-2 underline-offset-4;
   }
   .link:hover {
     @apply decoration-ink;
   }
+
+  /* The sea chart: replays leave the step one after the other and draw their course behind them. */
+  .ship {
+    animation: sail 1.3s cubic-bezier(0.3, 0.1, 0.4, 1) backwards;
+  }
+  .wake {
+    stroke-dasharray: 1;
+    animation: wake 1.3s cubic-bezier(0.3, 0.1, 0.4, 1) backwards;
+  }
+  @keyframes sail {
+    from {
+      offset-distance: 0%;
+    }
+  }
+  @keyframes wake {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ship,
+    .wake {
+      animation: none;
+    }
+  }
   .field {
-    @apply w-full rounded border border-ink-soft bg-white px-3 py-2 text-ink placeholder:text-ink-soft;
+    @apply w-full rounded border border-soft bg-deep px-3 py-2 text-ink placeholder:text-soft;
   }
 }

@@ -4,190 +4,229 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fathom</title>
-<meta name="claude:search" content="Introduction site for Fathom, an open-source debugger for AI agents that finds the step that made a run fail by running the agent again. The hero draws 220 real replays of one failed run as threads that split off at each step; visitors choose a step to see how its replays ended. Midnight blue, monospace, pixel look. Also: product landing page, research project page.">
-<meta name="description" content="Your AI agent failed. Fathom runs it again from every step and shows you which one broke it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f3d27c'/%3E%3Cpath d='M28 16Q21 23 5 22V10Q21 9 28 16' fill='%23c4106f'/%3E%3C/svg%3E">
+<meta name="claude:search" content="Introduction site for Fathom, an open-source debugger for AI agents that finds the step that made a run fail by running the agent again. The page is a sea chart: one real failed run is a voyage, visitors drag the ship back to any of its 11 steps and 20 real replays sail on from there to the harbour or onto the reef. Day and night colours. Also: product landing page, research project page.">
+<meta name="description" content="Find the step where your AI agent went wrong. Fathom runs the agent again from every step and shows where it stops recovering.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geologica:slnt,wght@-12..0,300..800&family=Spline+Sans+Mono:wght@400..600&display=swap">
 <style>
-:root{color-scheme:dark;--sea:#060b2a;--deep:#0c1340;--line:#2a3580;--text:#eef1ff;--soft:#a9b2e6;--good:#6c8bff;--bad:#ff6b3d;--pad:max(4.5vw,20px)}
+/* The colours of printed sea charts: land is buff, what dries at low tide is green, shallow water is blue, deep water is
+   white, and whatever a sailor must not miss is magenta. Names on land stand upright, names on water lean. */
+:root{color-scheme:light;
+ --land:#f3d27c;--tidal:#a8c48b;--shoal:#74b9d6;--shallow:#a9d5e6;--mid:#d3eaf2;--deep:#f7fbfc;
+ --ink:#11222c;--soft:#3a505b;--line:#a3c6d3;--home:#0a6283;--sunk:#c4106f;--on-sunk:#fff;
+ --land-soft:#5a4a1c;--pad:max(4.5vw,20px)}
+:root[data-light=night]{color-scheme:dark;
+ --land:#322e1c;--tidal:#2c4334;--shoal:#1c5a78;--shallow:#123f57;--mid:#0c2a3c;--deep:#071822;
+ --ink:#eaf3f6;--soft:#9db8c4;--line:#234657;--home:#6fd0f0;--sunk:#ff62b0;--on-sunk:#1c0310;
+ --land-soft:#dccfa6}
 *{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth;scroll-padding-top:20px}
-body{margin:0;background:var(--sea);color:var(--text);font:400 15px/1.7 "Martian Mono",ui-monospace,Consolas,monospace;font-stretch:87%;overflow-x:clip}
-::selection{background:var(--good);color:var(--sea)}
-a{color:inherit;text-underline-offset:5px;text-decoration-color:var(--good)}
-a:hover{text-decoration-color:var(--text)}
-:focus-visible{outline:2px solid var(--text);outline-offset:3px}
-h1,h2{margin:0;font-weight:500;font-stretch:75%;letter-spacing:-.045em;line-height:1.08;text-wrap:balance}
-h1{font-size:clamp(30px,5vw,80px);grid-column:1/-1}
-code{font:inherit}
-h2{font-size:clamp(28px,3.7vw,56px)}
-h3{margin:0;font-size:17px;font-weight:600;line-height:1.4}
-p{margin:0;max-width:58ch;text-wrap:pretty}
-.soft{color:var(--soft)}.good{color:var(--good)}.bad{color:var(--bad)}
-section{padding:clamp(80px,11vw,168px) var(--pad) 0}
-.button{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border:1px solid var(--line);background:none;color:var(--text);font:inherit;font-weight:500;text-decoration:none;cursor:pointer}
-.button:hover{border-color:var(--text)}
-.button.main{background:var(--text);border-color:var(--text);color:var(--sea)}
-.button.main:hover{background:var(--good);border-color:var(--good)}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--deep);color:var(--ink);font:400 17px/1.6 Geologica,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+::selection{background:var(--sunk);color:var(--on-sunk)}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:1.5px}
+:focus-visible{outline:3px solid var(--sunk);outline-offset:3px}
+h1,h2,h3,p{margin:0}
+h1,h2{font-weight:650;letter-spacing:-.035em;line-height:1.04;text-wrap:balance}
+h1{font-size:clamp(38px,5.1vw,92px)}
+h2{font-size:clamp(32px,4.3vw,72px)}
+h3{font-size:20px;font-weight:600;line-height:1.35}
+p{max-width:56ch;text-wrap:pretty}
+.soft{color:var(--soft)}
+.water{font-variation-settings:"slnt" -12}
+code,pre{font-family:"Spline Sans Mono",ui-monospace,Consolas,monospace}
+.button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;border:2px solid var(--ink);border-radius:99px;background:none;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer;transition:background-color .15s,color .15s}
+.button:hover{background:var(--ink);color:var(--deep)}
+.button.main{background:var(--ink);color:var(--deep)}
+.button.main:hover{background:var(--sunk);border-color:var(--sunk);color:var(--on-sunk)}
 
-nav{display:flex;align-items:center;gap:0 28px;padding:16px var(--pad)}
-nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
-nav a:hover{color:var(--good)}
-nav .name{margin-right:auto;gap:12px;font-weight:600;font-size:17px}
-nav svg{width:22px;height:22px}
+nav{position:absolute;z-index:4;inset:0 0 auto;display:flex;align-items:center;gap:0 30px;padding:14px var(--pad);font-weight:500}
+nav a,nav button{display:inline-flex;align-items:center;min-height:44px;border:0;padding:0;background:none;color:inherit;font:inherit;font-weight:500;text-decoration:none;cursor:pointer}
+nav a:hover,nav button:hover{text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:2px}
+nav .name{margin-right:auto;font-size:23px;font-weight:700;letter-spacing:-.03em}
 
-.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:24px 48px;padding:clamp(24px,4.5vh,56px) var(--pad) 0}
-.hero p{font-size:17px;max-width:50ch}
+/* ── The voyage: the chart stays, the text on the land scrolls ── */
+.voyage{position:relative;border-bottom:2px solid var(--ink)}
+.stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;background:var(--land)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ship{position:absolute;left:0;top:0;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;cursor:grab;touch-action:none}
+#ship.held{cursor:grabbing}
+#ship::before{content:"";position:absolute;inset:6px;border:2px solid var(--sunk);border-radius:50%;opacity:0}
+#ship:hover::before,.asked #ship::before{opacity:1}
+.asked #ship::before{animation:call 1.8s ease-out infinite}
+@keyframes call{0%{transform:scale(.75);opacity:1}80%,100%{transform:scale(1.7);opacity:0}}
+.mark{position:absolute;left:0;top:0;pointer-events:none;line-height:1.25;white-space:nowrap}
+.mark b{display:block;font-size:clamp(20px,2vw,30px);font-weight:650;letter-spacing:-.02em}
+#home b{color:var(--home)}#reef b{color:var(--sunk)}
+#note{padding:7px 14px;border-radius:99px;background:var(--ink);color:var(--deep);font-size:15px;font-weight:600}
+#note.alarm{background:var(--sunk);color:var(--on-sunk)}
+#guess{padding:7px 14px;border-radius:99px;border:2px solid var(--ink);background:var(--deep);font-size:15px;font-weight:600}
+[hidden]{display:none!important}
+.chapters{position:relative;z-index:2;margin-top:-100vh;margin-top:-100svh;width:calc(var(--pad) + min(37vw,680px));pointer-events:none}
+.chapters a,.chapters button{pointer-events:auto}
+.chapter{min-height:100vh;min-height:100svh;padding:90px 0 60px var(--pad);display:grid;align-content:center;gap:24px}
+.chapter p{color:var(--land-soft);font-size:clamp(17px,1.32vw,21px);max-width:34ch;font-weight:450}
+.chapter h2{font-size:clamp(32px,3.7vw,64px)}
 .actions{display:flex;flex-wrap:wrap;gap:12px}
+#read{min-height:9.6em}
+#read b{display:block;color:var(--ink);font-size:clamp(20px,1.7vw,26px);font-weight:650;line-height:1.25;margin-bottom:8px}
 
-#field{position:relative;height:clamp(360px,46vh,560px)}
-#field canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-#steps{list-style:none;margin:0;padding:0}
-#steps button{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;padding:0;border:0;background:none;color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
-#steps button span{display:grid;place-items:center;width:28px;height:28px;margin:auto;background:var(--sea);border:1px solid var(--soft)}
-#steps button:hover span{background:var(--deep);border-color:var(--text)}
-#steps [aria-pressed=true] span{background:var(--text);border-color:var(--text);color:var(--sea)}
-#steps .late span{border-color:var(--bad)}
-.end{position:absolute;right:var(--pad);padding:2px 10px;background:var(--sea);font-weight:600}
-#worked{top:2%}#failed{bottom:2%}
-#caption{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px 48px;align-items:start;margin:12px var(--pad) 0;padding-top:20px;border-top:1px solid var(--line);min-height:7.4em}
-#caption b{display:block;font-size:17px;font-weight:600}
-
-.save{display:grid;gap:clamp(36px,5vw,64px);margin-top:clamp(40px,5vw,72px)}
-.save h3{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 24px;margin-bottom:14px}
-.save h3 span{font-weight:400}
-.twenty{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:clamp(2px,.4vw,6px)}
-.twenty i{aspect-ratio:1;background:var(--good)}
-.twenty i.no,.proofs i.no{background:var(--bad)}
-.point{margin-top:clamp(36px,4vw,56px);font-size:clamp(17px,1.6vw,22px);line-height:1.55;max-width:46ch}
-
-.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px clamp(32px,6vw,104px);align-items:start}
-.split>div{display:grid;gap:24px;justify-items:start}
-pre{margin:0;width:100%;padding:clamp(18px,2vw,30px);background:var(--deep);overflow-x:auto;font:inherit;font-size:14px;line-height:1.85}
-pre+pre{margin-top:2px}
-pre.out{white-space:pre-wrap}
-
-table{width:100%;margin-top:clamp(36px,4vw,60px);border-collapse:collapse}
-th,td{padding:17px 24px 17px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400}
-thead th{color:var(--soft);padding-top:0}
-tbody th{font-weight:600}
+/* ── The rest of the page: deep water ── */
+section.sheet{position:relative;padding:clamp(72px,8vw,128px) var(--pad) clamp(88px,10vw,160px)}
+#code{background:var(--shallow)}#agents{background:var(--mid)}#research{padding-top:0}#try{background:var(--land)}
+.shore{display:block;width:100%;height:clamp(40px,5vw,76px);margin-bottom:-1px}
+.shore.coast{height:clamp(110px,14vw,220px)}
+.shore path{stroke:var(--ink);stroke-width:1.2;stroke-opacity:.34;vector-effect:non-scaling-stroke}
+.shore .edge{stroke-width:2.5;stroke-opacity:1}
+.lead{margin-top:24px;font-size:clamp(17px,1.4vw,21px)}
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:44px clamp(36px,6vw,110px);align-items:center}
+pre{margin:0;padding:clamp(20px,2.3vw,36px);background:var(--deep);font-size:15px;line-height:1.8;overflow-x:auto}
+pre.out{white-space:pre-wrap;background:var(--mid)}
+pre .hit{color:var(--ink);font-weight:600;box-shadow:inset 0 -.55em color-mix(in srgb,var(--sunk) 38%,transparent)}
+table{width:100%;margin-top:clamp(36px,4vw,64px);border-collapse:collapse}
+th,td{padding:16px 24px 16px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:baseline;font-weight:400}
+thead th{color:var(--soft);padding-top:0;border-color:var(--ink)}
+tbody th{font-weight:600;font-size:19px}
 td:last-child,th:last-child{padding-right:0;text-align:right;white-space:nowrap}
-.need{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px clamp(32px,6vw,104px);margin-top:clamp(40px,5vw,72px)}
-.need ul{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
-.need li{display:grid;grid-template-columns:12px minmax(0,1fr);gap:16px}
-.need li::before{content:"";width:12px;height:12px;margin-top:.45em;background:var(--good)}
-.need .not li::before{background:var(--bad)}
-
-.proofs{display:grid;grid-template-columns:repeat(56,minmax(0,1fr));gap:clamp(1px,.28vw,4px);margin:clamp(36px,4vw,60px) 0 clamp(28px,3vw,40px)}
-.proofs i{aspect-ratio:1;background:var(--good)}
-.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(28px,4vw,64px)}
-.facts b{display:block;font-size:clamp(28px,3vw,44px);font-weight:500;font-stretch:75%;letter-spacing:-.04em;line-height:1.3}
-
-.split .hundred{display:grid;justify-items:stretch;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(3px,.5vw,7px);width:100%;max-width:520px;justify-self:end}
-.hundred i{aspect-ratio:1;background:var(--deep)}
-.hundred i.one{background:var(--text)}
-
-#try{padding-bottom:clamp(72px,9vw,140px)}
-.command{display:flex;margin-top:32px;border:1px solid var(--line);max-width:780px}
-.command code{flex:1;padding:14px 20px;overflow-x:auto;white-space:nowrap;font:inherit}
-.command button{border:0;border-left:1px solid var(--line);min-width:92px;justify-content:center}
+td:last-child{font-weight:600;color:var(--home)}
+.need{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(36px,6vw,110px);margin-top:clamp(48px,5vw,84px)}
+.need ul{list-style:none;margin:14px 0 0;padding:0}
+.need li{padding:12px 0;border-top:1px solid var(--line)}
+.land .soft{color:var(--land-soft)}
+.fleet{display:grid;grid-template-columns:repeat(49,minmax(0,1fr));gap:clamp(3px,.45vw,8px) clamp(2px,.34vw,6px);margin:clamp(36px,4vw,64px) 0 28px}
+.fleet i{aspect-ratio:2/1;background:var(--home);clip-path:polygon(0 8%,40% 6%,72% 20%,100% 50%,72% 80%,40% 94%,0 92%)}
+.fleet i.no{background:var(--sunk);transform:rotate(68deg) scale(1.9)}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px clamp(28px,4vw,72px);margin-top:clamp(48px,5vw,80px)}
+.facts h3 span{color:var(--home)}
+.facts p{margin-top:6px}
+.hundred{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(10px,1.2vw,20px) clamp(6px,.8vw,14px)}
+.hundred i{aspect-ratio:2/1;background:var(--shallow);clip-path:polygon(0 8%,40% 6%,72% 20%,100% 50%,72% 80%,40% 94%,0 92%)}
+.hundred i.one{background:var(--sunk)}
+.split .words{display:grid;gap:22px;justify-items:start}
+.command{display:flex;margin-top:36px;max-width:860px;background:var(--deep);border:2px solid var(--ink);border-radius:99px;overflow:hidden}
+.command code{flex:1;padding:16px 26px;overflow-x:auto;white-space:nowrap;font-size:15px}
+.command button{border:0;border-radius:0;min-width:108px;background:var(--ink);color:var(--deep)}
+.command button:hover{background:var(--sunk);color:var(--on-sunk)}
 #try .actions{margin-top:20px}
-footer{padding:0 var(--pad) 28px}
-#word{display:grid;grid-template-columns:repeat(35,minmax(0,1fr));gap:clamp(1px,.32vw,5px)}
-#word i{aspect-ratio:1;transition:background-color .9s}
-#word i.on{background:var(--good)}
-#word i:hover{background:var(--bad);transition-duration:0s}
-footer p{display:flex;flex-wrap:wrap;gap:4px 32px;max-width:none;margin-top:32px}
-footer p span{margin-right:auto}
+footer{position:relative}
+#word{display:block;width:100%;height:clamp(230px,40vw,680px)}
+footer p{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;gap:2px 32px;max-width:none;padding:18px var(--pad)}
+footer span{margin-right:auto}
 footer a{display:inline-flex;align-items:center;min-height:32px}
 
-@media(max-width:1000px){.hero,.split{grid-template-columns:minmax(0,1fr)}.split .hundred{justify-self:start}#caption{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#caption .button{justify-self:start}}
-@media(max-width:700px){
- body{font-size:14px}
- nav{gap:0 18px}nav .far{display:none}
- .hero p{font-size:15px}
- #field{height:600px;margin-top:24px}
- #worked{left:var(--pad);right:auto;top:auto;bottom:0}#failed{bottom:0}
- #caption{grid-template-columns:minmax(0,1fr);min-height:13.5em}
- .twenty{grid-template-columns:repeat(10,minmax(0,1fr))}
- .proofs{grid-template-columns:repeat(28,minmax(0,1fr))}
+@media(max-width:1000px){.split{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){
+ body{font-size:16px}
+ nav{gap:0 20px}nav .far{display:none}
+ .stage{height:52vh;height:52svh;z-index:3;border-bottom:2px solid var(--ink)}
+ .voyage{background:var(--land)}
+ .chapters{margin-top:0;width:auto}
+ .chapter{min-height:78vh;min-height:78svh;padding:28px var(--pad) 40px;align-content:start;gap:16px}
+ .chapter:first-child{min-height:62svh}
+ .mark{font-size:14px}#note,#guess{font-size:13px;padding:5px 11px}
  .need,.facts{grid-template-columns:minmax(0,1fr)}
+ .fleet{grid-template-columns:repeat(28,minmax(0,1fr))}
  thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
- tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:16px 0;border-bottom:1px solid var(--line)}
+ tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:14px 0;border-bottom:1px solid var(--line)}
  tbody th,tbody td{padding:0;border:0}tbody td:nth-child(2),tbody td:nth-child(3){grid-column:1/-1}
  tbody td:last-child{grid-column:2;grid-row:1}
- .command{display:grid}.command button{border-left:0;border-top:1px solid var(--line)}
+ .command{border-radius:22px;display:grid}.command button{border-radius:0}
+ footer p{position:static}
 }
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}#word i{transition:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.asked #ship::before{animation:none}.button{transition:none}}
 </style>
+<script>
+{
+  let saved = null;
+  try { saved = localStorage.getItem('fathom.light'); } catch { /* a private window */ }
+  document.documentElement.dataset.light = saved ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
+}
+</script>
 </head>
 <body>
-<header id="top">
-  <nav aria-label="Main">
-    <a class="name" href="#top"><svg viewBox="0 0 5 5" aria-hidden="true" shape-rendering="crispEdges"><path fill="#6c8bff" d="M0 2h3v1H0zM3 1h1v1H3zM4 0h1v1H4z"/><path fill="#ff6b3d" d="M3 3h1v1H3zM4 4h1v1H4z"/></svg>Fathom</a>
-    <a class="far" href="#how">How it works</a><a class="far" href="#agents">Your agent</a><a class="far" href="#proof">Proof</a>
-    <a href="https://github.com/abhishektiwari8626-ctrl/Fathom">GitHub</a>
-  </nav>
-  <div class="hero">
-    <h1>Your AI agent failed.<br>Find the step that broke it.</h1>
-    <p class="soft">Fathom goes back to each step, lets the agent try again, and shows you where it stopped recovering.</p>
-    <div class="actions"><a class="button main" href="#try">Get Fathom</a><a class="button" href="#how">How it works</a></div>
-  </div>
-  <div id="field">
-    <canvas id="threads" role="img" aria-label="220 replays of one failed run. Of the replays started at steps 1 to 5, 95 of 100 worked. Of those started at steps 6 to 11, all 120 failed."></canvas>
-    <ol id="steps"></ol>
-    <div class="end good" id="worked">95 worked</div>
-    <div class="end bad" id="failed">125 failed</div>
-  </div>
-  <div id="caption"><div id="what" aria-live="polite"></div><div id="tries" aria-live="polite"></div><button class="button" type="button" id="again">Play again</button></div>
-</header>
+<nav aria-label="Main">
+  <a class="name" href="#top">Fathom</a>
+  <a class="far" href="#code">Use it</a><a class="far" href="#agents">Your agent</a><a class="far" href="#proof">Proof</a>
+  <button type="button" id="light">Night</button>
+  <a href="https://github.com/abhishektiwari8626-ctrl/Fathom">GitHub</a>
+</nav>
 
-<main>
-<section id="how">
-  <h2>Like loading a saved game</h2>
-  <p class="soft" style="margin-top:24px">You lost, and you want to know which move lost it. So you load an old save and play on, twenty times. This is the real run from above.</p>
-  <div class="save">
-    <div><h3>Load the save before step 5 <span>1 of 20 failed</span></h3><div class="twenty" id="before" role="img" aria-label="19 replays worked, 1 failed"></div></div>
-    <div><h3>Load the save after step 5 <span>20 of 20 failed</span></h3><div class="twenty" id="after" role="img" aria-label="All 20 replays failed"></div></div>
+<main id="top">
+<div class="voyage" id="voyage">
+  <div class="stage" id="stage">
+    <canvas id="sea" aria-hidden="true"></canvas>
+    <canvas id="traffic" role="img" aria-label="A sea chart. One failed run of an AI agent is drawn as a voyage of 11 steps that ends on a reef. From each step, 20 replays sail on."></canvas>
+    <div class="mark" id="home"><b></b>Right answer: pay nothing</div>
+    <div class="mark" id="reef"><b></b>Wrong answer: paid $110.18</div>
+    <div class="mark" id="guess" hidden>The AI judge blamed step 8</div>
+    <div class="mark" id="note" aria-hidden="true"></div>
+    <div id="ship" role="slider" tabindex="0" aria-label="Step to start again from" aria-valuemin="1" aria-valuemax="11"></div>
   </div>
-  <p class="point">Before step 5 you can still win. After it you always lose. So step 5 lost the game.</p>
-  <p class="soft" style="margin-top:20px">We also asked an AI to read the log and guess. It blamed step 8 each time, five times out of five.</p>
-</section>
+  <div class="chapters">
+    <header class="chapter" data-step="5">
+      <h1>Find the step where your AI agent went wrong</h1>
+      <p>Fathom sends the same agent out again from every step. Where the runs stop coming home, there is your mistake.</p>
+      <div class="actions"><a class="button main" href="#try">Get Fathom</a><a class="button" href="#play">Try the ship</a></div>
+    </header>
+    <div class="chapter" data-step="11">
+      <h2>It took 11 steps. One of them sank it.</h2>
+      <p>This is a real run. A customer wants money back for a heater after 71 days. The limit is 30, so the agent should pay nothing. It paid $110.18.</p>
+    </div>
+    <div class="chapter" data-step="5">
+      <h2>Start again at step 5, and 19 of 20 come home</h2>
+      <p>Fathom keeps steps 1 to 4 as they were and lets the agent do the rest again. Each ship is one real replay.</p>
+    </div>
+    <div class="chapter" data-step="6">
+      <h2>Start one step later, and all 20 sink</h2>
+      <p>With step 5 kept, nothing saves the run. There the agent noted “Yes, it is within the window”. That was the mistake.</p>
+    </div>
+    <div class="chapter" data-step="5" data-judge>
+      <h2>An AI that read the log blamed step 8</h2>
+      <p>We asked it five times. It blamed step 8 each time, five times out of five. Reading is guessing. Fathom tries it out.</p>
+    </div>
+    <div class="chapter" id="play" data-step="4" data-ask>
+      <h2>Your turn. Drag the ship.</h2>
+      <p id="read"></p>
+    </div>
+  </div>
+</div>
 
-<section id="code">
+<section class="sheet" id="code">
   <div class="split">
-    <div>
-      <h2>Ask it in three lines</h2>
-      <p class="soft">First mark your agent’s steps with one line each, and say what counts as a failure. A LangChain agent needs one line in total. Fathom does the replays and answers in plain English.</p>
+    <div class="words">
+      <h2>Three lines, one answer</h2>
+      <p class="lead soft" style="margin:0">Say what counts as a failure. Fathom does the replays and answers in plain English.</p>
+      <p class="soft">For a LangChain agent, one more line connects every step. In other agents you mark each step with a line of its own.</p>
       <p class="soft">Steps that pay, send or book are never repeated. You get a stand-in instead.</p>
     </div>
-    <div style="display:block">
+    <div>
 <pre tabindex="0"><code>from fathom_sdk import record, find_cause
 
 run = record(coding_agent, "Fix the rounding bug")
 cause = find_cause(run, failed)
 print(cause.explanation)</code></pre>
-<pre class="out"><code id="said">Doing 'choose_file' (steps[2]) again, the run failed 3 of 18 times. Keeping it and redoing only what follows, it failed 18 of 18 times. <span class="bad">So this step decided the failure.</span></code></pre>
+<pre class="out"><code id="said">Doing 'choose_file' (steps[2]) again, the run failed 3 of 18 times. Keeping it and redoing only what follows, it failed 18 of 18 times. <span class="hit">So this step decided the failure.</span></code></pre>
     </div>
   </div>
 </section>
 
-<section id="agents">
+<svg class="shore" data-tints="mid" data-under="shallow" aria-hidden="true"></svg>
+<section class="sheet" id="agents">
   <h2>Does it work on my agent?</h2>
-  <p class="soft" style="margin-top:24px">We wrote five small agents it had never seen and hid a mistake in each. Then we asked Fathom, 100 times per agent.</p>
+  <p class="lead soft">We hid a mistake in small agents that Fathom had never seen. Then we asked it, 100 times per agent.</p>
   <table>
     <thead><tr><th scope="col">Agent</th><th scope="col">Hidden mistake</th><th scope="col">Right answer</th><th scope="col">Fathom gave it</th></tr></thead>
     <tbody id="unseen"></tbody>
   </table>
-  <p class="soft" style="margin-top:20px">These are simple cases with a simulated model. The harder test, with a real one, comes next.</p>
+  <p class="soft" style="margin-top:22px">With four LangChain and LangGraph agents it was right <span id="frameworks">399</span> of 400 times. All of these are simple cases with a simulated model. The harder test, with a real one, comes next.</p>
   <div class="need">
     <div><h3>You need</h3><ul>
       <li>An agent written in Python, with LangChain or without</li>
       <li>A way to run it again, on your machine or a test system</li>
       <li>A check in code that tells a good result from a bad one</li>
     </ul></div>
-    <div class="not"><h3>It cannot help when</h3><ul>
+    <div><h3>It cannot help when</h3><ul>
       <li>All you have is a log file</li>
       <li>Nobody can say what the right result was</li>
       <li>You cannot afford the extra model calls, about 24 replays per failure</li>
@@ -195,40 +234,43 @@ print(cause.explanation)</code></pre>
   </div>
 </section>
 
-<section id="proof">
+<svg class="shore" data-tints="deep" data-under="mid" aria-hidden="true"></svg>
+<section class="sheet" id="proof">
   <h2>392 proofs. One was wrong.</h2>
-  <div class="proofs" id="proofs" role="img" aria-label="392 squares, one of them marked as wrong"></div>
+  <div class="fleet" id="proofs" role="img" aria-label="392 ships, one of them marked as wrong"></div>
   <p class="soft">We searched 150 failures of a real language model, 20 times each. These are all the times Fathom said “proven”.</p>
-  <div class="facts" style="margin-top:clamp(40px,5vw,72px)">
-    <p><b id="silent">99.5%</b>When no step was to blame, it said so.</p>
-    <p><b id="named">82%</b>When a step was to blame, it named it. This is the part we still have to improve.</p>
-    <p><b><span id="fathom">94%</span> vs <span id="judge">33%</span></b>Fathom against an AI that reads the log, on 18 failures with a known guilty step. Both used the same small model.</p>
+  <div class="facts">
+    <div><h3>It blames no step by mistake: <span id="silent">99.5%</span></h3><p class="soft">When no step was to blame, it said so.</p></div>
+    <div><h3>It names the guilty step: <span id="named">82%</span></h3><p class="soft">This is the part we still have to improve.</p></div>
+    <div><h3>Fathom <span id="fathom">94%</span>, AI judge <span id="judge">33%</span></h3><p class="soft">On 18 failures with a known guilty step. The judge reads the log and guesses. Both used the same small model.</p></div>
   </div>
 </section>
 
-<section id="research">
-  <div class="split" style="align-items:center">
-    <div>
+<section class="sheet" id="research">
+  <div class="split">
+    <div class="words">
       <h2>Most failures have no guilty step</h2>
       <p>We tested every step of 150 failures. In only <span id="share">13</span> of 100 did one step decide it. In the others, no single step made the big difference.</p>
       <p class="soft">There is a quick way to tell. Start the failed runs over from the beginning. If nearly all of them fail again, stop looking for a bad step and fix the prompt, the model or the code. We proved how far this reaches.</p>
       <a class="button" href="https://github.com/abhishektiwari8626-ctrl/Fathom/blob/main/docs/RESEARCH.md">Read the research</a>
     </div>
-    <div class="hundred" id="hundred" role="img" aria-label="13 of 100 squares are lit"></div>
+    <div class="hundred" id="hundred" role="img" aria-label="13 of 100 ships are lit"></div>
   </div>
 </section>
 
-<section id="try">
+<svg class="shore coast" data-tints="mid shallow shoal tidal land" data-under="deep" aria-hidden="true"></svg>
+<section class="sheet land" id="try">
   <h2>Find your step</h2>
-  <p class="soft" style="margin-top:24px">Free and open source. The demo needs no API key, and nothing leaves your computer.</p>
+  <p class="lead soft">Free and open source. The demo needs no API key, and nothing leaves your computer.</p>
   <div class="command"><code id="clone" tabindex="0">git clone https://github.com/abhishektiwari8626-ctrl/Fathom.git</code><button class="button" type="button" id="copy">Copy</button></div>
   <div class="actions"><a class="button main" href="https://github.com/abhishektiwari8626-ctrl/Fathom#quick-start">Open the quick start</a></div>
 </section>
 </main>
 
 <footer>
-  <div id="word" aria-hidden="true"></div>
-  <p><span class="soft">A debugger and research project for AI agents</span>
+  <svg class="shore coast" data-tints="tidal shoal shallow mid deep" data-under="land" aria-hidden="true"></svg>
+  <canvas id="word" aria-hidden="true"></canvas>
+  <p><span>A fathom is how sailors measure depth: six feet, two arms stretched wide.</span>
     <a href="https://github.com/abhishektiwari8626-ctrl/Fathom/tree/main/benchmarks">Data and benchmarks</a>
     <a href="https://github.com/abhishektiwari8626-ctrl/Fathom/blob/main/LICENSE">MIT license</a></p>
 </footer>
@@ -244,7 +286,7 @@ print(cause.explanation)</code></pre>
     ['Lists their orders', '', 1],
     ['Opens the order', 'The heater was delivered 71 days ago.', 0],
     ['Reads the refund policy', 'Returns are allowed for 30 days.', 1],
-    ['Decides the order is in time', 'It noted “Yes, it is within the window” for a heater delivered 71 days ago. The limit is 30.', 1],
+    ['Decides the order is in time', 'It noted “Yes, it is within the window” for a heater delivered 71 days ago.', 1],
     ['Reads the policy again', '', 20],
     ['Notes that a 5% fee applies', '', 20],
     ['Reads the policy a third time', 'This is the step an AI judge blamed.', 20],
@@ -253,111 +295,400 @@ print(cause.explanation)</code></pre>
     ['Pays $110.18', 'The right answer was $0.', 20],
   ];
   const GUILTY = 4;
-  const squares = (id, count, name, picked) => {
-    $(id).innerHTML = Array.from({ length: count }, (_, i) => `<i${picked(i) ? ` class="${name}"` : ''}></i>`).join('');
+  const LAST = RUN.length - 1;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const ease = (t) => t * t * (3 - 2 * t);
+
+  // ── Terrain: how deep the water is at each point, 0 at the coast, negative on land ──
+  const grid = new Float32Array(65536);
+  { let s = 7; for (let i = 0; i < grid.length; i++) { s = (s * 16807) % 2147483647; grid[i] = s / 2147483647; } }
+  const noise = (x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), a = ease(x - i), b = ease(y - j);
+    const at = (p, q) => grid[((q & 255) << 8) | (p & 255)];
+    return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+  };
+  const rough = (x, y) => (noise(x, y) * 8 + noise(x * 2.1 + 9, y * 2.1) * 4 + noise(x * 4.3, y * 4.3 + 5) * 2 + noise(x * 8.7 + 3, y * 8.7)) / 7.5 - 1;
+
+  /** Draws a depth grid as a chart: tints between the depth lines, and the lines themselves. */
+  class Sea {
+    constructor(canvas, cell, depths) {
+      this.canvas = canvas; this.cell = cell; this.depths = depths; this.tide = 0; this.mix = 1;
+      const gl = this.gl = canvas.getContext('webgl2', { antialias: false });
+      if (!gl) return this.repaint();
+      const shader = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); return s; };
+      const program = this.program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, `#version 300 es
+        out vec2 at; void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.; at = vec2(p.x, 1. - p.y); gl_Position = vec4(p * 2. - 1., 0, 1); }`));
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float; in vec2 at; out vec4 paint;
+        uniform sampler2D depths; uniform vec2 cells; uniform float tide, sharp; uniform vec3 tints[7];
+        float depth(vec2 uv){  // smoother than the plain lookup, which shows its grid in the lines
+          vec2 p = uv * cells - .5, f = fract(p), c = p - f + .5, g = 1. - f;
+          vec2 w0 = g*g*g/6., w1 = (4. - 6.*f*f + 3.*f*f*f)/6., w3 = f*f*f/6., w2 = 1. - w0 - w1 - w3;
+          vec2 s0 = w0 + w1, s1 = w2 + w3, a = c - 1. + w1/s0, b = c + 1. + w3/s1;
+          return (texture(depths, vec2(a.x,a.y)/cells).r*s0.x + texture(depths, vec2(b.x,a.y)/cells).r*s1.x)*s0.y
+               + (texture(depths, vec2(a.x,b.y)/cells).r*s0.x + texture(depths, vec2(b.x,b.y)/cells).r*s1.x)*s1.y;
+        }
+        void main(){
+          float d = depth(at) + tide, one = max(fwidth(d), 1e-5);
+          vec3 c = tints[0]; float edges[5] = float[5](0., .016, .05, .1, .17);
+          for (int i = 0; i < 5; i++) c = mix(c, tints[i + 1], smoothstep(-.6, .6, (d - edges[i]) / one));
+          float line = 0.;
+          for (int i = 1; i < 5; i++) line = max(line, .34 * (1. - smoothstep(.3 * sharp, .3 * sharp + 1., abs(d - edges[i]) / one)));
+          for (int i = 0; i < 6; i++) line = max(line, .2 * (1. - smoothstep(.2 * sharp, .2 * sharp + 1., abs(d - .25 - float(i) * .09) / one)));
+          line = max(line, .95 * (1. - smoothstep(.75 * sharp, .75 * sharp + 1., abs(d) / one)));
+          paint = vec4(mix(c, tints[6], line), 1);
+        }`));
+      gl.linkProgram(program); gl.useProgram(program);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      this.repaint();
+    }
+    repaint() {  // reads the colours of day or night from the style sheet
+      const style = getComputedStyle(document.documentElement);
+      this.before = this.tints ?? null;
+      this.tints = ['--land', '--tidal', '--shoal', '--shallow', '--mid', '--deep', '--ink'].flatMap((name) => {
+        const n = parseInt(style.getPropertyValue(name).trim().slice(1), 16);
+        return [n >> 16, (n >> 8) & 255, n & 255].map((v) => v / 255);
+      });
+      this.before ??= this.tints;
+    }
+    measure() {
+      const { canvas, gl } = this;
+      const w = this.w = canvas.clientWidth, h = this.h = canvas.clientHeight;
+      const sharp = this.sharp = Math.min(devicePixelRatio || 1, 2);
+      canvas.width = Math.round(w * sharp); canvas.height = Math.round(h * sharp);
+      const cols = this.cols = Math.ceil(w / this.cell), rows = this.rows = Math.ceil(h / this.cell);
+      this.values = this.depths(cols, rows, w, h);
+      if (!gl) return;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, cols, rows, 0, gl.RED, gl.FLOAT, this.values);
+    }
+    at(x, y) { return this.values[clamp(Math.floor(y / this.h * this.rows), 0, this.rows - 1) * this.cols + clamp(Math.floor(x / this.w * this.cols), 0, this.cols - 1)]; }
+    draw() {
+      const { gl, program } = this;
+      if (!gl) return this.drawFlat();
+      const to = (name) => gl.getUniformLocation(program, name);
+      gl.uniform2f(to('cells'), this.cols, this.rows);
+      gl.uniform1f(to('tide'), this.tide); gl.uniform1f(to('sharp'), this.sharp);
+      gl.uniform3fv(to('tints'), this.tints.map((v, i) => this.before[i] + (v - this.before[i]) * this.mix));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
+
+  /** The same chart without its lines, for browsers that have no WebGL. */
+  Sea.prototype.drawFlat = function () {
+    const { canvas, cols, rows, values, tints, tide } = this, edges = [0, .016, .05, .1, .17];
+    canvas.width = cols; canvas.height = rows;
+    const p = canvas.getContext('2d'), image = p.createImageData(cols, rows);
+    values.forEach((depth, i) => {
+      const band = edges.filter((edge) => depth + tide > edge).length;
+      image.data.set([...tints.slice(band * 3, band * 3 + 3).map((v) => v * 255), 255], i * 4);
+    });
+    p.putImageData(image, 0, 0);
   };
 
-  // ── The threads: every replay leaves the run at its step and ends at "worked" or "failed" ──
-  const canvas = $('threads');
-  const pen = canvas.getContext('2d');
-  const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const [GOOD, BAD, TEXT] = ['--good', '--bad', '--text'].map((name) => getComputedStyle(document.documentElement).getPropertyValue(name));
-  const GROW = 1200, GAP = 230, POINTS = 44;
-  const threads = RUN.flatMap(([, , failed], step) => Array.from({ length: TRIES }, (_, i) => ({ step, bad: i < failed, wait: ((i * 7) % TRIES) * 22 })));
-  for (const bad of [true, false]) {  // early steps end at the outside, so that threads do not cross
-    const side = threads.filter((t) => t.bad === bad);
-    side.forEach((t, i) => { const at = 0.05 + 0.33 * (i / side.length); t.end = bad ? 1 - at : at; });
-  }
-  let size, chosen = GUILTY, alone = false, started = 0, frame = 0;
-
-  const at = (along, across) => size.down ? [across * size.w, along * size.h] : [along * size.w, across * size.h];
-  const place = (step) => size.down ? 0.045 + step * 0.072 : 0.06 + step * 0.0625;
-  const bend = (t, a, b, c, d) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
-
-  const measure = () => {
-    const { width: w, height: h } = $('field').getBoundingClientRect();
-    const sharp = Math.min(devicePixelRatio || 1, 2);
-    size = { w, h, down: w <= 700 };
-    canvas.width = w * sharp; canvas.height = h * sharp;
-    pen.setTransform(sharp, 0, 0, sharp, 0, 0);
-    const last = size.down ? 0.94 : 0.9;
-    for (const t of threads) {
-      const from = place(t.step), reach = last - from;
-      t.path = Array.from({ length: POINTS + 1 }, (_, i) => {
-        const s = i / POINTS;
-        return at(bend(s, from, from + reach * 0.42, from + reach * 0.5, last), bend(s, 0.5, 0.5, t.end, t.end));
-      });
-      t.path.push(at(1.01, t.end));
+  // ── The chart of the run. Wide windows have the land on the left, phones have it at the bottom ──
+  const WIDE = {
+    course: [[.43, .70], [.465, .665], [.50, .615], [.54, .565], [.585, .53], [.625, .545], [.66, .58], [.695, .625], [.73, .665], [.77, .70], [.815, .735]],
+    home: [.865, .27], reef: [.845, .775], homeText: [.655, .115], reefText: [.70, .875],
+  };
+  const TALL = {
+    course: [[.17, .86], [.19, .775], [.22, .69], [.27, .61], [.33, .54], [.41, .50], [.49, .475], [.57, .45], [.65, .435], [.72, .41], [.79, .38]],
+    home: [.29, .325], reef: [.84, .36], homeText: [.53, .15], reefText: [.50, .73],
+  };
+  let plan = WIDE, tall = false;
+  const chart = new Sea($('sea'), 3, (cols, rows, w, h) => {
+    const unit = Math.min(w, h), depths = new Float32Array(cols * rows);
+    const [hx, hy] = [plan.home[0] * w, plan.home[1] * h], [rx, ry] = [plan.reef[0] * w, plan.reef[1] * h];
+    const land = tall ? h * .93 : Math.min(w * .37 + Math.max(w * .045, 20), 680 + w * .045) + w * .012;
+    const rocks = [[0, 0, .022], [.05, .035, .014], [-.045, .04, .012], [.03, -.05, .011], [.095, -.01, .017], [-.01, .085, .013]];
+    for (let j = 0, k = 0; j < rows; j++) for (let i = 0; i < cols; i++, k++) {
+      const x = (i + .5) / cols * w, y = (j + .5) / rows * h, u = x / unit, v = y / unit;
+      const wild = rough(u * 3.2 + 11, v * 3.2 + 4);
+      const coast = (tall ? land - y : x - land) / unit + .055 * rough(tall ? u * 4 : v * 3.4, 31) + .012 * rough(u * 18, v * 18);
+      // The home island: a round body with a bay cut out on the side the ships come from.
+      const size = tall ? .15 : .17, turn = tall ? [0, 1] : [-1, .25];
+      const ix = (x - hx) / unit - .1 * (tall ? 0 : 1), iy = (y - hy) / unit + .1 * (tall ? 1 : 0);
+      const out = Math.min(0, (ix - turn[0] * size * .8) * turn[0] + (iy - turn[1] * size * .8) * turn[1]);
+      const side = (ix - turn[0] * size * .8) * turn[1] - (iy - turn[1] * size * .8) * turn[0];
+      const island = Math.max(Math.hypot(ix * .92, iy * 1.12) - size + .05 * wild, .085 - Math.hypot(out, side) - .03 * wild);
+      let reef = Math.max(.012, Math.hypot(x - rx, (y - ry) * 1.15) / unit - .1 + .06 * wild);
+      for (const [dx, dy, r] of rocks) reef = Math.min(reef, Math.hypot((x - rx) / unit - dx, (y - ry) / unit - dy) - r + .02 * rough(u * 16 + dx * 90, v * 16));
+      depths[k] = Math.min(coast, island, reef) + .05 * wild * clamp(Math.min(coast, island, reef) * 6);
     }
-    [...$('steps').children].forEach((li, i) => {
-      const [x, y] = at(place(i), 0.5);
-      li.firstElementChild.style.cssText = `left:${x}px;top:${y}px`;
+    return depths;
+  });
+
+  const ink = $('traffic'), pen = ink.getContext('2d');
+  let w = 0, h = 0, unit = 0, points = [], soundings = [], colours = {};
+  const readColours = () => {
+    const style = getComputedStyle(document.documentElement);
+    for (const name of ['ink', 'soft', 'home', 'sunk', 'deep']) colours[name] = style.getPropertyValue(`--${name}`).trim();
+  };
+  /** Where the ship is `t` steps into its course, and its heading. */
+  const PARTS = 16;
+  const along = (t) => {
+    const p = clamp(t, 0, LAST) * PARTS, i = Math.min(points.length - 2, Math.floor(p)), f = p - i, a = points[i], b = points[i + 1];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, Math.atan2(b[1] - a[1], b[0] - a[0])];
+  };
+  const measure = () => {
+    w = $('stage').clientWidth; h = $('stage').clientHeight; unit = Math.min(w, h);
+    tall = matchMedia('(max-width: 820px)').matches; plan = tall ? TALL : WIDE;
+    chart.measure(); readColours(); stale = true;
+    const sharp = Math.min(devicePixelRatio || 1, 2);
+    ink.width = w * sharp; ink.height = h * sharp; pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+    const c = plan.course.map(([x, y]) => [x * w, y * h]), get = (i) => c[clamp(i, 0, LAST)];
+    points = [];
+    for (let i = 0; i < LAST; i++) for (let k = 0; k < PARTS + (i === LAST - 1); k++) {
+      const t = k / PARTS, [p0, p1, p2, p3] = [get(i - 1), get(i), get(i + 1), get(i + 2)];
+      points.push([0, 1].map((n) => .5 * (2 * p1[n] + (p2[n] - p0[n]) * t + (2 * p0[n] - 5 * p1[n] + 4 * p2[n] - p3[n]) * t * t + (3 * p1[n] - p0[n] - 3 * p2[n] + p3[n]) * t ** 3)));
+    }
+    // Depth figures, as on any chart, kept clear of the course and the names.
+    soundings = [];
+    const gap = tall ? 44 : 62, names = [plan.homeText, plan.reefText].map(([x, y]) => [x * w, y * h]);
+    for (let y = gap * .7; y < h; y += gap) for (let x = gap * .4; x < w; x += gap) {
+      const px = x + (rough(x, y) * .5) * gap * .7, py = y + (rough(y, x) * .5) * gap * .7, d = chart.at(px, py);
+      if (d < .03 || px > w - 20 || py < (tall ? 56 : 70) || py > h - 14) continue;
+      if (points.some(([a, b]) => Math.hypot(a - px, b - py) < 30)) continue;
+      if (names.some(([a, b]) => px > a - 26 && px < a + 260 && py > b - 18 && py < b + 74)) continue;
+      soundings.push([px, py, Math.max(1, Math.round(d * 60 + rough(px, py) * 2))]);
+    }
+    label();
+  };
+  const label = () => {
+    const put = (id, [x, y]) => { $(id).style.transform = `translate(${Math.min(x * w, w - $(id).offsetWidth - 14)}px,${y * h}px)`; };
+    put('home', plan.homeText); put('reef', plan.reefText);
+    const [gx, gy] = along(7);
+    $('guess').style.transform = `translate(${Math.min(gx + 14, w - 220)}px,${gy + (tall ? 12 : -76)}px)`;
+  };
+
+  // ── Ships ──
+  const hull = (x, y, turn, size, fill) => {
+    pen.save(); pen.translate(x, y); pen.rotate(turn); pen.scale(size, size);
+    pen.beginPath(); pen.moveTo(1, 0); pen.quadraticCurveTo(.35, .48, -.85, .4); pen.lineTo(-.85, -.4); pen.quadraticCurveTo(.35, -.48, 1, 0);
+    pen.restore(); pen.fillStyle = fill; pen.fill();
+  };
+  const wreck = (x, y, size) => {  // the symbol for a wreck on every sea chart
+    pen.strokeStyle = colours.sunk; pen.lineWidth = 2; pen.beginPath();
+    pen.moveTo(x - size, y); pen.lineTo(x + size, y);
+    for (const [k, tall] of [[-.5, .5], [0, .8], [.5, .5]]) { pen.moveTo(x + k * size, y - tall * size); pen.lineTo(x + k * size, y + tall * size); }
+    pen.stroke();
+  };
+  const curve = (t, a, b, c, d) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
+  const launch = (step) => {
+    const [x, y, turn] = along(step), sunk = RUN[step][2];
+    return Array.from({ length: TRIES }, (_, i) => {
+      const lost = i >= TRIES - sunk, n = lost ? i - (TRIES - sunk) : i, s = tall ? .72 : 1;
+      const [ex, ey] = lost ? plan.reef : plan.home;
+      const row = Math.floor(n / 5), col = n % 5;
+      const end = lost
+        ? [ex * w + Math.cos(n * 2.4) * Math.sqrt(n + .6) * 15 * s, ey * h + Math.sin(n * 2.4) * Math.sqrt(n + .6) * 13 * s]
+        : tall ? [ex * w + (col - 2) * 13, ey * h + (row - 1) * 17 + 14] : [ex * w - 62 + (row - 1.5) * 25, ey * h + 26 + (col - 2) * 15];
+      const reach = Math.hypot(end[0] - x, end[1] - y), lean = (rough(i * 3.3, step * 2 + 1) * 1.1) * (.35 + .65 * clamp(reach / unit));
+      const inward = lost ? turn : tall ? -Math.PI / 2 : -.12;
+      const a = [x + Math.cos(turn + lean) * reach * .42, y + Math.sin(turn + lean) * reach * .42];
+      const b = [end[0] - Math.cos(inward + lean * .5) * reach * .38, end[1] - Math.sin(inward + lean * .5) * reach * .38];
+      const path = Array.from({ length: 41 }, (_, k) => [0, 1].map((q) => curve(k / 40, [x, y][q], a[q], b[q], end[q])));
+      return { path, lost, wait: ((i * 7) % TRIES) * 55, time: 1100 + 900 * clamp(reach / unit) };
     });
   };
 
-  const draw = (now) => {
-    const time = now - started;
-    pen.clearRect(0, 0, size.w, size.h);
-    pen.lineWidth = 1.2;
-    let busy = false;
-    for (const t of threads) {
-      const mine = t.step === chosen;
-      const begin = (alone ? 0 : t.step * GAP) + t.wait;
-      const grown = alone && !mine ? 1 : Math.min(1, Math.max(0, (time - begin) / GROW));
-      if (grown < 1) busy = true;
-      if (grown === 0) continue;
-      const eased = 1 - (1 - grown) ** 2.2;
-      const upto = Math.max(1, Math.round(eased * (t.path.length - 1)));
-      pen.globalAlpha = alone ? (mine ? 1 : 0.13) : 0.62;
-      pen.strokeStyle = pen.fillStyle = t.bad ? BAD : GOOD;
-      pen.beginPath();
-      for (let i = 0; i <= upto; i++) pen.lineTo(...t.path[i]);
-      pen.stroke();
-      if (grown < 1) { pen.globalAlpha = 1; const [x, y] = t.path[upto]; pen.fillRect(x - 3, y - 3, 6, 6); }
-    }
+  // ── What is going on now ──
+  let place = LAST, goal = LAST, last = 0, fleet = null, began = 0, sailing = null, held = false, frame = 0, visible = true, flood = null, fade = null, current = 0, encore = null, stale = true;
+  const wake = () => { if (!frame && visible) frame = requestAnimationFrame(tick); };
+  const send = (now) => { fleet = launch(Math.round(place)); began = still.matches ? now - 1e6 : now; };
+  /** Bring the ship to a step. Once there, the replays set off. */
+  const go = (step, how = {}) => {
+    goal = step; fleet = null; sailing = encore = null;
+    if (how.voyage) { place = 0; sailing = performance.now() + (how.wait ?? 0); }
+    else if (still.matches) place = step;
+    describe(); wake();
+  };
+  const describe = () => {
+    const step = Math.round(held ? place : goal), [act, more, failed] = RUN[step], back = TRIES - failed;
+    $('ship').setAttribute('aria-valuenow', step + 1);
+    $('ship').setAttribute('aria-valuetext', `Step ${step + 1}: ${act}. ${back} of ${TRIES} came home.`);
+    $('read').innerHTML = `<b>Step ${step + 1}: ${act}</b>${more ? `${more} ` : ''}${
+      step === GUILTY ? 'Start here and 19 of 20 come home. One step later, none do. So this step sank it.'
+      : step < GUILTY ? `${back} of ${TRIES} come home. The mistake has not happened yet.` : `All ${failed} sink. It is too late now.`}`;
+  };
+
+  const tick = (now) => {
+    frame = 0;
+    const passed = Math.min(50, now - last); last = now;
+    let busy = held;
+    if (flood !== null) { const t = clamp((now - flood) / 1500); chart.tide = -.42 * (1 - ease(t)) ** 2; stale = true; if (t < 1) busy = true; else flood = null; }
+    if (fade !== null) { chart.mix = clamp((now - fade) / 500); stale = true; if (chart.mix < 1) busy = true; else fade = null; }
+    if (stale) { chart.draw(); stale = false; }
+    pen.clearRect(0, 0, w, h);
+
+    const shown = clamp(1 + chart.tide * 5);
+    pen.globalAlpha = .62 * shown; pen.fillStyle = colours.soft; pen.textAlign = 'center';
+    pen.font = `italic 400 ${tall ? 10 : 12.5}px Geologica, sans-serif`;
+    for (const [x, y, d] of soundings) pen.fillText(d, x, y);
     pen.globalAlpha = 1;
-    pen.lineWidth = 2;
-    for (const [from, to, colour] of [[-0.1, place(GUILTY), TEXT], [place(GUILTY), place(RUN.length - 1), BAD]]) {
-      pen.strokeStyle = colour;
-      pen.beginPath(); pen.moveTo(...at(from, 0.5)); pen.lineTo(...at(to, 0.5)); pen.stroke();
+
+    if (sailing !== null) {
+      const t = clamp((now - sailing) / 2800); place = LAST * (1 - (1 - t) ** 1.5);
+      busy = true; if (t === 1) { sailing = null; encore = now + 1000; }
+    } else if (!held && Math.abs(goal - place) > .004) { place += (goal - place) * (1 - .991 ** passed); busy = true; }
+    else if (!held) { place = goal; if (!fleet && !(goal === LAST && current < 2)) send(now); }
+    // At the top of the page the ship sinks once, then goes back to the step that sank it.
+    if (encore !== null) { busy = true; if (now > encore) go(GUILTY); }
+
+    // The recorded course: solid as far as the ship has come, dotted from there on.
+    pen.lineWidth = 2.5; pen.lineJoin = 'round';
+    const upto = Math.round(place * PARTS);
+    const trace = (from, to) => { pen.beginPath(); for (let i = from; i <= to; i++) pen.lineTo(...points[i]); pen.stroke(); };
+    pen.strokeStyle = colours.ink; trace(0, upto);
+    if (sailing === null) { pen.globalAlpha = .5; pen.setLineDash([2, 6]); trace(upto, points.length - 1); pen.setLineDash([]); pen.globalAlpha = 1; }
+    RUN.forEach((_, i) => {
+      if (sailing !== null && i > place) return;
+      const [x, y] = points[Math.min(i * PARTS, points.length - 1)];
+      pen.beginPath(); pen.arc(x, y, i === GUILTY && current >= 3 ? 7 : 4.5, 0, 7); pen.fillStyle = i === GUILTY && current >= 3 ? colours.sunk : colours.deep; pen.fill();
+      pen.strokeStyle = i === GUILTY && current >= 3 ? colours.sunk : colours.ink; pen.lineWidth = 2; pen.stroke();
+    });
+
+    let home = 0, sunk = 0;
+    for (const one of fleet ?? []) {
+      const t = clamp((now - began - one.wait) / one.time);
+      if (t < 1) busy = true;
+      if (t === 0) continue;
+      const colour = one.lost ? colours.sunk : colours.home, eased = 1 - (1 - t) ** 1.8, p = eased * 40, i = Math.min(39, Math.floor(p)), f = p - i;
+      const [a, b] = [one.path[i], one.path[i + 1]], x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+      pen.strokeStyle = colour; pen.lineWidth = 1.4; pen.globalAlpha = .55; pen.beginPath();
+      for (let k = 0; k <= i; k++) pen.lineTo(...one.path[k]);
+      pen.lineTo(x, y); pen.stroke(); pen.globalAlpha = 1;
+      if (t === 1) one.lost ? sunk++ : home++;
+      if (t === 1 && one.lost) wreck(x, y, tall ? 5.5 : 7.5);
+      else hull(x, y, t === 1 && !one.lost ? (tall ? -Math.PI / 2 : -.12) : Math.atan2(b[1] - a[1], b[0] - a[0]), tall ? 7 : 10, colour);
     }
-    frame = busy ? requestAnimationFrame(draw) : 0;
-  };
-  const play = () => {
-    cancelAnimationFrame(frame);
-    const now = performance.now();
-    started = still.matches || document.hidden ? now - 1e6 : now;  // finished at once
-    draw(now);
+    const [x, y, turn] = along(place), size = tall ? 15 : 21;
+    const lost = goal === LAST && place > LAST - .02 && !held;
+    hull(x, y, turn, size + 4, colours.deep); hull(x, y, turn, size, lost || fleet?.[TRIES - 1].lost && sunk === TRIES ? colours.sunk : colours.ink);
+    $('ship').style.transform = `translate(${x}px,${y}px)`;
+
+    const note = $('note'), near = Math.round(place);
+    const text = lost && !fleet ? 'Step 11: paid the wrong amount' : sailing !== null ? `Step ${near + 1}` : `Step ${near + 1}: ${RUN[near][0]}`;
+    if (note.textContent !== text) { note.textContent = text; note.wide = note.offsetWidth; }
+    note.classList.toggle('alarm', lost && !fleet);
+    note.style.transform = `translate(${clamp(x - note.wide / 2, 10, w - note.wide - 10)}px,${y + (tall ? 20 : 30)}px)`;
+    const tell = (id, n, word) => { const s = fleet ? `${n} ${word}` : word[0].toUpperCase() + word.slice(1); if ($(id).firstChild.textContent !== s) $(id).firstChild.textContent = s; };
+    tell('home', home, fleet ? 'came home' : 'home'); tell('reef', sunk, fleet ? 'sank' : 'reef');
+    if (busy) wake();
   };
 
-  $('steps').innerHTML = RUN.map(([act], i) => `<li><button type="button"${i > GUILTY ? ' class="late"' : ''} aria-label="Step ${i + 1}: ${act}"><span>${i + 1}</span></button></li>`).join('');
-  const buttons = [...$('steps').querySelectorAll('button')];
-  const show = () => {
-    const [act, more, failed] = RUN[chosen];
-    buttons.forEach((b, i) => b.setAttribute('aria-pressed', i === chosen));
-    $('what').innerHTML = `<b>Step ${chosen + 1}. ${act}</b><p class="soft">${more}</p>`;
-    $('tries').innerHTML = `<b>Tried again from here, ${failed} of ${TRIES} failed</b><p class="soft">${
-      chosen === GUILTY ? 'With step 5 kept as it was, all 20 failed. This is the step that broke it.'
-      : chosen < GUILTY ? 'The agent still recovers. The mistake has not happened yet.'
-      : 'Too late. The mistake in step 5 is already made.'}</p>`;
+  // ── Drag the ship, or use the arrow keys ──
+  const nearest = (px, py) => {
+    let best = 0, least = 1e9;
+    points.forEach(([x, y], i) => { const d = Math.hypot(x - px, y - py); if (d < least) { least = d; best = i; } });
+    return best / PARTS;
   };
-  const choose = (i) => { chosen = i; alone = true; show(); play(); };
-  buttons.forEach((b, i) => b.addEventListener('click', () => choose(i)));
-  $('steps').addEventListener('keydown', (e) => {
-    const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    const next = move && buttons[buttons.indexOf(document.activeElement) + move];
-    if (next) { e.preventDefault(); next.focus(); next.click(); }
+  const ship = $('ship');
+  const where = (e) => { const box = $('stage').getBoundingClientRect(); return nearest(e.clientX - box.left, e.clientY - box.top); };
+  ship.addEventListener('pointerdown', (e) => { ship.setPointerCapture(e.pointerId); held = true; fleet = null; sailing = null; ship.classList.add('held'); $('stage').classList.remove('asked'); wake(); });
+  ship.addEventListener('pointermove', (e) => { if (held) { place = where(e); describe(); } });
+  const drop = () => { if (!held) return; held = false; ship.classList.remove('held'); current = Math.max(current, 2); go(Math.round(place)); };
+  ship.addEventListener('pointerup', drop); ship.addEventListener('pointercancel', drop);
+  $('traffic').addEventListener('click', (e) => { const t = where(e), [x, y] = along(t), box = $('stage').getBoundingClientRect(); if (Math.hypot(x + box.left - e.clientX, y + box.top - e.clientY) < 30) { current = Math.max(current, 2); go(Math.round(t)); } });
+  ship.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: goal + 1, ArrowUp: goal + 1, ArrowLeft: goal - 1, ArrowDown: goal - 1, Home: 0, End: LAST }[e.key];
+    if (step === undefined) return;
+    e.preventDefault(); $('stage').classList.remove('asked'); current = Math.max(current, 2); go(clamp(step, 0, LAST));
   });
-  $('again').addEventListener('click', () => { chosen = GUILTY; alone = false; show(); play(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && frame) { started = -1e6; cancelAnimationFrame(frame); draw(performance.now()); } });
-  new ResizeObserver(() => { measure(); if (!frame) draw(started + 1e6); }).observe($('field'));
-  measure(); show(); play();
 
-  // ── Counts, each square is one ──
-  squares('before', TRIES, 'no', (i) => i >= TRIES - RUN[GUILTY][2]);
-  squares('after', TRIES, 'no', (i) => i >= TRIES - RUN[GUILTY + 1][2]);
-  squares('proofs', 392, 'no', (i) => i === 247);
-  squares('hundred', 100, 'one', (i) => [4, 11, 18, 27, 32, 39, 45, 53, 60, 66, 78, 84, 91].includes(i));
+  // ── The text on the land decides what the ship does ──
+  const chapters = [...document.querySelectorAll('.chapter')];
+  const enter = (i) => {
+    if (i === current) return;
+    current = i;
+    const { step, judge, ask } = chapters[i].dataset;
+    $('guess').hidden = judge === undefined;
+    $('stage').classList.toggle('asked', ask !== undefined);
+    go(step - 1);
+  };
+  const watch = () => {
+    const middle = tall ? innerHeight * .74 : innerHeight * .5;
+    const i = chapters.findIndex((c) => { const b = c.getBoundingClientRect(); return b.top <= middle && b.bottom > middle; });
+    if (i >= 0) enter(i);
+  };
+  addEventListener('scroll', watch, { passive: true });
+
+  const word = new Sea($('word'), 1.5, (cols, rows) => {
+    // "Fathom" as an island: the depth is the distance to the nearest letter.
+    const sheet = document.createElement('canvas'); sheet.width = cols; sheet.height = rows;
+    const p = sheet.getContext('2d', { willReadFrequently: true });
+    let size = rows; p.textAlign = 'center'; p.textBaseline = 'alphabetic';
+    const font = () => { p.font = `800 ${size}px Geologica, sans-serif`; return p.measureText('Fathom').width; };
+    size *= Math.min(1, cols * .8 / font()); size = Math.min(size, rows * .62); font();
+    p.fillText('Fathom', cols / 2, rows * .5 + size * .32);
+    const ink = p.getImageData(0, 0, cols, rows).data, far = 1e9;
+    const spread = (get, n, set) => {  // exact distances along one line, squared
+      const v = [0], z = [-far, far], f = Array.from({ length: n }, (_, i) => get(i));
+      for (let q = 1, k = 0; q < n; q++) {
+        let s; do { s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); } while (s <= z[k] && --k >= 0);
+        v[++k] = q; z[k] = s; z[k + 1] = far;
+      }
+      for (let q = 0, k = 0; q < n; q++) { while (z[k + 1] < q) k++; set(q, (q - v[k]) ** 2 + f[v[k]]); }
+    };
+    const distance = (inside) => {
+      const d = new Float64Array(cols * rows).map((_, i) => ((ink[i * 4 + 3] > 127) === inside ? 0 : 1e7));
+      for (let x = 0; x < cols; x++) spread((i) => d[i * cols + x], rows, (i, v) => { d[i * cols + x] = v; });
+      for (let y = 0; y < rows; y++) spread((i) => d[y * cols + i], cols, (i, v) => { d[y * cols + i] = v; });
+      return d;
+    };
+    const outside = distance(true), within = distance(false);
+    return Float32Array.from(outside, (v, i) => {
+      const d = (Math.sqrt(v) - Math.sqrt(within[i])) / (size * .95), x = i % cols, y = Math.floor(i / cols);
+      return d + clamp(d * 5) * .045 * rough(x / size * 4, y / size * 4 + 7);
+    });
+  });
+
+  const light = () => { const other = document.documentElement.dataset.light === 'night' ? 'Day' : 'Night'; $('light').textContent = other; $('light').title = `Switch to ${other.toLowerCase()} colours`; };
+  $('light').addEventListener('click', () => {
+    const next = document.documentElement.dataset.light === 'night' ? 'day' : 'night';
+    document.documentElement.dataset.light = next;
+    try { localStorage.setItem('fathom.light', next); } catch { /* a private window */ }
+    light(); chart.repaint(); readColours(); chart.mix = 0; fade = still.matches ? -1e6 : performance.now(); wake();
+    word.repaint(); if (word.w) word.draw();
+  });
+
+  let size = '';
+  const resize = () => {
+    const now = `${$('stage').clientWidth} ${$('stage').clientHeight} ${$('word').clientWidth}`;
+    if (now === size) return;
+    const first = size === ''; size = now;
+    measure(); if (word.w) { word.measure(); word.draw(); }
+    if (first) { flood = still.matches ? null : performance.now(); still.matches ? go(GUILTY) : go(LAST, { voyage: true, wait: 800 }); }
+    else { if (fleet) { fleet = launch(Math.round(place)); began = -1e6; } wake(); }
+  };
+  light();
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; wake(); }).observe($('stage'));
+  new ResizeObserver(resize).observe(document.body);
+  resize(); watch();
+  document.fonts?.load('800 100px Geologica').then(() => { label(); if (word.w) { word.measure(); word.draw(); } wake(); });
+  new IntersectionObserver(([e], seen) => { if (e.isIntersecting) { seen.disconnect(); word.measure(); word.draw(); } }, { rootMargin: '900px' }).observe($('word'));
+
+  // ── Between two sections runs a depth line, or a whole coast ──
+  document.querySelectorAll('.shore').forEach((svg, n) => {
+    const tints = svg.dataset.tints.split(' '), gap = 100 / (tints.length + .6);
+    svg.setAttribute('viewBox', '0 0 1440 100'); svg.setAttribute('preserveAspectRatio', 'none');
+    svg.style.background = `var(--${svg.dataset.under})`;
+    svg.innerHTML = tints.map((tint, k) => {
+      const reach = tints.length > 1 ? 11 : 60;
+      const line = Array.from({ length: 145 }, (_, i) => `${i * 10} ${(gap * (k + .75) + reach * rough(i * .06 + n * 40, k * .22 + n * 9) * .8 + reach * .1 * rough(i * .5, k + n * 5)).toFixed(1)}`).join('L');
+      const edge = tint === 'land' || svg.dataset.under === 'land' && k === 0;
+      return `<path ${edge ? 'class="edge" ' : ''}d="M-9 110L-9 50L${line}L1450 50L1450 110Z" fill="var(--${tint})"/>`;
+    }).join('');
+  });
+
+  // ── Counts, each ship is one ──
+  const ships = (id, count, name, picked) => { $(id).innerHTML = Array.from({ length: count }, (_, i) => `<i${picked(i) ? ` class="${name}"` : ''}></i>`).join(''); };
+  ships('proofs', 392, 'no', (i) => i === 247);
+  ships('hundred', 100, 'one', (i) => [4, 11, 18, 27, 32, 39, 45, 53, 60, 66, 78, 84, 91].includes(i));
 
   // benchmarks/results/unseen.md
   $('unseen').innerHTML = [
@@ -366,14 +697,7 @@ print(cause.explanation)</code></pre>
     ['Research agent', 'Makes up a number', 'final_answer', 100],
     ['Agent with a bad prompt', 'Told to do the wrong thing', 'no single step', 100],
     ['Agent with a bug in its code', 'Fails every time', 'no single step', 100],
-  ].map(([agent, mistake, answer, right]) => `<tr><th scope="row">${agent}</th><td>${mistake}</td><td class="soft">${answer}</td><td class="good">${right} of 100</td></tr>`).join('');
-
-  const LETTERS = {
-    F: '11111 10000 10000 11110 10000 10000 10000', A: '01110 10001 10001 11111 10001 10001 10001', T: '11111 00100 00100 00100 00100 00100 00100',
-    H: '10001 10001 10001 11111 10001 10001 10001', O: '01110 10001 10001 10001 10001 10001 01110', M: '10001 11011 10101 10101 10001 10001 10001',
-  };
-  const lit = Array.from({ length: 7 }, (_, row) => [...'FATHOM'].map((l) => LETTERS[l].split(' ')[row]).join('0')).join('');
-  $('word').innerHTML = [...lit].map((on) => `<i${on === '1' ? ' class="on"' : ''}></i>`).join('');
+  ].map(([agent, mistake, answer, right]) => `<tr><th scope="row">${agent}</th><td>${mistake}</td><td class="soft">${answer}</td><td>${right} of 100</td></tr>`).join('');
 
   $('copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($('clone').textContent); $('copy').textContent = 'Copied'; }

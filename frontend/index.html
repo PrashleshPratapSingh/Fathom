@@ -4,9 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#A3CADD" />
+    <meta name="theme-color" content="#F3D27C" />
     <meta name="description" content="Fathom shows where an AI agent run went wrong, step by step." />
     <title>Fathom</title>
+    <script>
+      {
+        let saved = null;
+        try { saved = localStorage.getItem('fathom.light'); } catch { /* a private window */ }
+        document.documentElement.dataset.light = saved ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

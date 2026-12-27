@@ -11,14 +11,14 @@ export const Restarts: React.FC<{ restarts: NonNullable<Step['restarts']>; class
 }) => {
   const width = Math.min(8, WIDEST / tried);
   return (
-    <span aria-hidden="true" className={`inline-flex shrink-0 bg-white ${className}`}>
+    <span aria-hidden="true" className={`inline-flex shrink-0 bg-deep ${className}`}>
       {tried <= MOST ? (
         Array.from({ length: tried }, (_, i) => (
-          <span key={i} style={{ width }} className={`h-2.5 border-r border-white ${i < failed ? 'bg-flare' : 'bg-moss'}`} />
+          <span key={i} style={{ width }} className={`h-2.5 border-r border-deep ${i < failed ? 'bg-sunk' : 'bg-home'}`} />
         ))
       ) : (
-        <span className="flex h-2.5 bg-moss" style={{ width: WIDEST }}>
-          <span className="bg-flare" style={{ width: `${(failed / tried) * 100}%` }} />
+        <span className="flex h-2.5 bg-home" style={{ width: WIDEST }}>
+          <span className="bg-sunk" style={{ width: `${(failed / tried) * 100}%` }} />
         </span>
       )}
     </span>

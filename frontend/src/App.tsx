@@ -5,6 +5,7 @@ import { KeyForm } from './components/KeyForm';
 import { ModeToggle, Segmented } from './components/ModeToggle';
 import { NodeInspector } from './components/NodeInspector';
 import { RunList } from './components/RunList';
+import { Coast, SeaChart } from './components/SeaChart';
 import { CheckProgress, DagResponse, RunResponse } from './types/api';
 import { checkRun, errorText, getDag, getRuns, isLocked, rewindStep, setAccessKey } from './utils/api';
 import { plural, stepName } from './utils/format';
@@ -16,6 +17,7 @@ type View = 'timeline' | 'graph';
 type Pane = 'runs' | 'run' | 'step';
 
 const MODE_KEY = 'fathom.mode';
+const LIGHT_KEY = 'fathom.light'; // the website uses the same one; `index.html` applies it before the first paint
 
 /** Run, version, step and view live in the address bar, so a finding can be shared as a link. */
 function readUrl() {
@@ -45,6 +47,7 @@ export function App() {
   const [view, setView] = useState<View>(initial.view);
   const [pane, setPane] = useState<Pane>(initial.stepId ? 'step' : initial.runId ? 'run' : 'runs');
   const [isDevMode, setIsDevMode] = useState(readMode);
+  const [isNight, setIsNight] = useState(document.documentElement.dataset.light === 'night');
 
   const [dag, setDag] = useState<DagResponse | null>(null);
   const [isLoadingRuns, setIsLoadingRuns] = useState(true);
@@ -145,6 +148,17 @@ export function App() {
     }
   };
 
+  const changeLight = () => {
+    const next = isNight ? 'day' : 'night';
+    document.documentElement.dataset.light = next;
+    setIsNight(!isNight);
+    try {
+      localStorage.setItem(LIGHT_KEY, next);
+    } catch {
+      // As above.
+    }
+  };
+
   const checkSteps = async () => {
     if (!runId) return;
     setChecking({ running: true, checked: 0, total: 0, failed: 0 });
@@ -204,10 +218,11 @@ export function App() {
     <div className="flex h-full overflow-hidden">
       <nav
         aria-label="Runs"
-        className={`w-full shrink-0 split:block split:w-72 ${shownPane === 'runs' ? '' : 'hidden'}`}
+        className={`w-full shrink-0 split:block split:w-64 ${shownPane === 'runs' ? '' : 'hidden'}`}
       >
         <RunList runs={runs} selectedRunId={runId} onSelectRun={selectRun} isLoading={isLoadingRuns} hasError={error !== null} />
       </nav>
+      <Coast />
 
       <main
         className={`min-w-0 flex-1 flex-col overflow-y-auto wide:flex ${
@@ -223,12 +238,15 @@ export function App() {
             <button type="button" onClick={refresh} className="link">
               Refresh
             </button>
+            <button type="button" onClick={changeLight} className="link" title={`Switch to ${isNight ? 'day' : 'night'} colours`}>
+              {isNight ? 'Day' : 'Night'}
+            </button>
             <ModeToggle isDevMode={isDevMode} onToggle={changeMode} />
           </div>
         </div>
 
         {error && (
-          <div role="alert" className="mx-5 mt-5 flex flex-wrap items-center justify-between gap-3 bg-flare-light p-4 split:mx-8">
+          <div role="alert" className="mx-5 mt-5 flex flex-wrap items-center justify-between gap-3 bg-sunk-soft p-4 split:mx-8">
             <p>{error}</p>
             <button type="button" onClick={refresh} className="btn">
               Try again
@@ -239,10 +257,11 @@ export function App() {
         {version && finding ? (
           <div className="flex flex-1 flex-col px-5 pb-12 pt-6 split:px-8 split:pt-8">
             <p className="mb-2 split:hidden">{openDag!.run.name}</p>
-            <h2 className="max-w-[40ch] break-words text-headline font-bold [text-wrap:balance]">
+            <h2 className="max-w-[40ch] break-words text-headline font-bold tracking-tight [text-wrap:balance]">
               {finding.headline}
             </h2>
             {finding.detail && <p className="mt-2 max-w-[65ch]">{finding.detail}</p>}
+            {step && <SeaChart version={version} status={openDag!.run.status} selectedId={step.span.id} onSelect={selectStep} />}
             {version.cause && version.origin && <CauseProof cause={version.cause} stepNumber={version.origin.number} />}
             {version.origin && version.steps.length > 8 && view === 'timeline' && (
               <button
@@ -261,7 +280,7 @@ export function App() {
                 {!checking ? 'Check steps' : checking.total ? `Checked ${checking.checked} of ${checking.total}` : 'Checking steps'}
               </button>
             )}
-            <div role="status">{notice && <p className="mt-4 bg-water-light p-3">{notice}</p>}</div>
+            <div role="status">{notice && <p className="mt-4 bg-mid p-3">{notice}</p>}</div>
 
             {version.steps.length > 0 && (
               <>
@@ -318,7 +337,7 @@ export function App() {
                     Runs show up here when an agent traced with Fathom finishes a step. To look around first, load the
                     three example runs from the backend folder:
                   </p>
-                  <pre className="mt-4 inline-block bg-water-light px-4 py-3 font-code text-[0.8125rem]">
+                  <pre className="mt-4 inline-block bg-mid px-4 py-3 font-code text-[0.8125rem]">
                     python seed_mock_data.py
                   </pre>
                 </>
@@ -331,7 +350,7 @@ export function App() {
       {step && version && openDag && (
         <aside
           aria-label="Step details"
-          className={`min-w-0 flex-1 overflow-y-auto border-rule wide:block wide:w-[26.5rem] wide:flex-none wide:border-l ${
+          className={`min-w-0 flex-1 overflow-y-auto border-line wide:block wide:w-[26.5rem] wide:flex-none wide:border-l ${
             pane === 'step' ? '' : 'hidden'
           }`}
         >

@@ -40,7 +40,7 @@ const Check: React.FC<{ name: string; evaluation: EvaluationResponse; children: 
 }) => {
   const tone = VERDICT[evaluation.verdict];
   return (
-    <li className="border-t border-rule py-3">
+    <li className="border-t border-line py-3">
       <div className="flex items-center justify-between gap-4">
         <span className="font-semibold">{name}</span>
         <span className={`flex items-center gap-2 text-small font-semibold ${TONE_TEXT[tone]}`}>
@@ -57,8 +57,8 @@ const Check: React.FC<{ name: string; evaluation: EvaluationResponse; children: 
 const DriftScale: React.FC<{ score: number; threshold: number }> = ({ score, threshold }) => {
   const at = `${Math.min(1, Math.max(0, score)) * 100}%`;
   return (
-    <div aria-hidden="true" className="relative mt-2 h-3 bg-water-light">
-      <div className={`h-full ${score < threshold ? 'bg-flare' : 'bg-moss'}`} style={{ width: at }} />
+    <div aria-hidden="true" className="relative mt-2 h-3 bg-mid">
+      <div className={`h-full ${score < threshold ? 'bg-sunk' : 'bg-home'}`} style={{ width: at }} />
       <div className="absolute -bottom-1 -top-1 w-0.5 bg-ink" style={{ left: `${threshold * 100}%` }} />
     </div>
   );
@@ -75,7 +75,7 @@ const Checks: React.FC<{ span: SpanResponse }> = ({ span }) => {
   return (
     <section>
       <h3 className="pb-2 font-semibold">Checks</h3>
-      <ul className="border-b border-rule">
+      <ul className="border-b border-line">
         {tool && (
           <Check name="Response" evaluation={tool}>
             {tool.details?.schema_valid === false ? 'Input does not match the expected schema. ' : ''}
@@ -154,7 +154,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         <button type="button" onClick={onBack} className="link mb-5 wide:hidden">
           Back to all steps
         </button>
-        <p className="text-small text-ink-soft">
+        <p className="text-small text-soft">
           Step {step.number} of {stepCount}
         </p>
         <h2 className="break-words text-title font-bold">{stepName(span.name, isDevMode)}</h2>
@@ -175,7 +175,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           </p>
         )}
         {replayNote ? (
-          <p className="mt-3 max-w-[65ch] bg-ocher-light p-3">{replayNote}</p>
+          <p className="mt-3 max-w-[65ch] bg-land-soft p-3">{replayNote}</p>
         ) : tone === 'held' ? (
           <p className="mt-3">This step was {span.status}.</p>
         ) : (
@@ -206,7 +206,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         )
       )}
       {noRewind === 'no agent' && !isEditing && (
-        <div className="max-w-[65ch] bg-water-light p-3 text-small">
+        <div className="max-w-[65ch] bg-mid p-3 text-small">
           <p>To rewind this run, its agent must be running. Right now it is not connected.</p>
           {isDevMode && (
             <p className="mt-1">
@@ -219,10 +219,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         </div>
       )}
       {noRewind === 'running' && (
-        <p className="text-small text-ink-soft">You can rewind this step once the run is marked finished.</p>
+        <p className="text-small text-soft">You can rewind this step once the run is marked finished.</p>
       )}
       {noRewind === 'replay' && (
-        <p className="text-small text-ink-soft">To try another input, open this step in the original version.</p>
+        <p className="text-small text-soft">To try another input, open this step in the original version.</p>
       )}
 
       {isDevMode && (
@@ -230,7 +230,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
             {facts.map(([label, value]) => (
               <React.Fragment key={label}>
-                <dt className="text-ink-soft">{label}</dt>
+                <dt className="text-soft">{label}</dt>
                 <dd className="break-words">{value}</dd>
               </React.Fragment>
             ))}
@@ -238,7 +238,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           {span.error_message && (
             <section>
               <h3 className="font-semibold">Error</h3>
-              <pre className="mt-2 whitespace-pre-wrap break-words bg-flare-light p-3 font-code text-[0.8125rem] leading-5">
+              <pre className="mt-2 whitespace-pre-wrap break-words bg-sunk-soft p-3 font-code text-[0.8125rem] leading-5">
                 {span.error_message}
               </pre>
             </section>

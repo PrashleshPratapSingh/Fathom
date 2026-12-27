@@ -52,18 +52,18 @@ export const Payload: React.FC<PayloadProps> = ({ title, value, previous, action
         </div>
       </div>
       {previous !== undefined && (
-        <p className="mt-1 text-small text-ink-soft">
+        <p className="mt-1 text-small text-soft">
           {changes ? 'Changes from the step this was rewound from are marked.' : 'Same as the step this was rewound from.'}
         </p>
       )}
-      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words bg-water-light py-3 font-code text-[0.8125rem] leading-5">
+      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words bg-mid py-3 font-code text-[0.8125rem] leading-5">
         {shown.map((line, i) => (
           <span
             key={i}
             // Wrapped lines hang under their own key instead of falling back to the margin.
             style={hang(line.text)}
             className={`block pr-3 ${
-              line.kind === 'added' ? 'bg-water' : line.kind === 'removed' ? 'bg-white text-ink-soft' : ''
+              line.kind === 'added' ? 'bg-shallow' : line.kind === 'removed' ? 'bg-deep text-soft' : ''
             }`}
           >
             {line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}

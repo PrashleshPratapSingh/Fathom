@@ -29,15 +29,14 @@ def test_the_run_at_the_top_is_the_recorded_one():
     assert guilty * 2 == run["planted_step"]  # a step on the page is a model call and the tool it used
     assert run["judge"] == [14] * 5 and "blamed step 8 each time, five times out of five" in PAGE
 
-    failed = sum(measured)
-    assert f">{20 * len(measured) - failed} worked<" in PAGE and f">{failed} failed<" in PAGE
-    assert f"{measured[guilty]} of 20 failed" in PAGE and f"{measured[guilty + 1]} of 20 failed" in PAGE
+    assert (measured[guilty], measured[guilty + 1]) == (1, 20)
+    assert "Start again at step 5, and 19 of 20 come home" in PAGE and "Start one step later, and all 20 sink" in PAGE
 
 
 def test_the_proofs_and_shares_are_the_published_results():
     (row,) = [row for row in rows_of("accuracy.md") if row[0] == "unselected (150)" and row[1] == "default"]
     right, proofs = re.match(r"([\d.]+)% of (\d+)", row[2]).groups()
-    assert f"<h2>{proofs} proofs. One was wrong.</h2>" in PAGE and f"squares('proofs', {proofs}, 'no', (i) => i === " in PAGE
+    assert f"<h2>{proofs} proofs. One was wrong.</h2>" in PAGE and f"ships('proofs', {proofs}, 'no', (i) => i === " in PAGE
     assert f"{(int(proofs) - 1) / int(proofs):.1%}" == f"{right}%"
     assert row[3].startswith(f"{float(shown('named')):.1f}%")
     assert row[5] == f"{shown('silent')}%"
@@ -50,7 +49,7 @@ def test_the_proofs_and_shares_are_the_published_results():
 def test_the_share_of_failures_with_a_guilty_step():
     measured = next(row for row in rows_of("laws.md") if row[0].startswith("Measured: failures with a decisive step"))
     assert measured[-1].startswith(f"{shown('share')}%")
-    lit = re.search(r"squares\('hundred', 100, 'one', \(i\) => \[(.*?)\]", PAGE)[1].split(", ")
+    lit = re.search(r"ships\('hundred', 100, 'one', \(i\) => \[(.*?)\]", PAGE)[1].split(", ")
     assert len(set(lit)) == int(shown("share"))
 
 
@@ -58,5 +57,7 @@ def test_the_agents_it_had_never_seen():
     published = [row for row in rows_of("unseen.md") if " of " in row[-1]]
     on_page = re.findall(r"^    \['(.*?)', '(.*?)', '(.*?)', (\d+)\],$", PAGE, re.M)
     assert [[a, b, c, f"{n} of 100"] for a, b, c, n in on_page] == [[a, b, c.strip("`"), d] for a, b, c, d in published]
+    right, asked = (sum(numbers) for numbers in zip(*(map(int, row[-1].split(" of ")) for row in rows_of("frameworks.md")[2:])))
+    assert f'id="frameworks">{right}</span> of {asked} times' in PAGE
     said = re.sub("<.*?>", "", re.search(r'id="said">(.*?)</code>', PAGE)[1])
     assert said in (RESULTS / "unseen.md").read_text(encoding="utf-8")
