@@ -15,7 +15,7 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fathom_sdk.attempt import attempt
+from fathom_sdk.attempt import attempts
 from fathom_sdk.replay import Change, Recording, Replay, ReplayError, run_sync
 from fathom_sdk.search import fisher_one_sided
 
@@ -48,6 +48,7 @@ async def prove_fix_async(
     change: Change = _UNCHANGED,
     agent: Callable | None = None,
     each: int = 10,
+    parallel: int = 1,
     simulate: dict[str, Callable] | None = None,
     seed: int | None = None,
 ) -> Fix:
@@ -63,16 +64,18 @@ async def prove_fix_async(
         change: What to do differently at that step.
         agent: A changed version of the recorded function.
         each: Replays without the fix, and the same number with it.
+        parallel: Replays to run at the same time.
         simulate: Stand-ins for steps that write, by step name.
         seed: Makes Python's `random` repeatable.
     """
     if change is _UNCHANGED and agent is None:
         raise ValueError("pass a change or a changed agent to compare with the recorded one")
     changed = copy.copy(recording)
-    changed.agent = agent or recording.agent
+    if agent:
+        changed.agent, changed.is_async = agent, None
     seeds = random.Random(seed)
-    before = await _failures(recording, failed, step, _UNCHANGED, each, simulate, seeds)
-    after = await _failures(changed, failed, step, change, each, simulate, seeds)
+    before = await _failures(recording, failed, step, _UNCHANGED, each, parallel, simulate, seeds)
+    after = await _failures(changed, failed, step, change, each, parallel, simulate, seeds)
     p_value = fisher_one_sided(after, each, before, each)
     works = p_value <= _ALPHA
     explanation = (
@@ -88,18 +91,19 @@ def fail_rate(
     *,
     step: int = 0,
     replays: int = 10,
+    parallel: int = 1,
     simulate: dict[str, Callable] | None = None,
     seed: int | None = None,
 ) -> float:
     """How often the recorded case fails when it is done again from `step`, with the agent's code of today."""
-    failures = _failures(recording, failed, step, _UNCHANGED, replays, simulate, random.Random(seed))
+    failures = _failures(recording, failed, step, _UNCHANGED, replays, parallel, simulate, random.Random(seed))
     return run_sync(failures) / replays
 
 
-async def _failures(recording, failed, step, change, replays, simulate, seeds) -> int:
+async def _failures(recording, failed, step, change, replays, parallel, simulate, seeds) -> int:
+    starts = [(recording, step)] * replays
     failures = 0
-    for _ in range(replays):
-        run, outcome = await attempt(recording, failed, step, change, simulate=simulate, seed=seeds.getrandbits(32))
+    for run, outcome in await attempts(starts, failed, change, parallel=parallel, simulate=simulate, seeds=seeds):
         if outcome is None:
             name = run.stopped_at.name
             raise ReplayError(f"'{name}' writes, so it was not run. Pass simulate={{'{name}': ...}} to say what it would return")

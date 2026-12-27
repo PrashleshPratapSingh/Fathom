@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from fathom_sdk.attempt import attempt
+from fathom_sdk.attempt import attempts
 from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync
 from fathom_sdk.search import StepSearch, fisher_one_sided, replays_for_proof, replays_that_can_prove
 
@@ -58,6 +58,8 @@ async def find_cause_async(
     budget: int = 100,
     confidence: float = 0.95,
     hints: dict[int, float] | None = None,
+    decisive: float = 0.5,
+    parallel: int = 1,
     simulate: dict[str, Callable] | None = None,
     seed: int | None = None,
 ) -> Cause:
@@ -69,16 +71,20 @@ async def find_cause_async(
         budget: The most replays to run, search and proof together.
         confidence: How sure the search must be before it moves on to the proof.
         hints: Suspicion per step index, from an LLM judge for example. A wrong hint costs replays, not accuracy.
+        decisive: How likely it is, before any replay, that a single step decided. `survey_failures(...).ceiling()`
+            gives the largest value your agent's failures allow. Lower values end hopeless searches sooner and
+            miss more steps with a weak effect. The proof is equally strict with any value.
+        parallel: Replays to run at the same time. Faster, but a few more replays, as each round is planned ahead.
         simulate: Stand-ins for steps that write, by step name.
         seed: Makes Python's `random` repeatable. It does not control a model's own sampling.
     """
     if not failed(recording):
         raise ValueError("this run did not fail, so there is no cause to find")
-    probe = _Probe(recording, failed, simulate, seed)
-    if not recording.steps or not await probe.fails(None):
+    probe = _Probe(recording, failed, simulate, seed, parallel)
+    if not recording.steps or not (await probe.fail([None]))[0]:
         raise ReplayError("something outside the traced steps decides the outcome, so no traced step can be blamed")
 
-    search = StepSearch(len(recording.steps), costs=_costs(recording), hints=hints)
+    search = StepSearch(len(recording.steps), costs=_costs(recording), hints=hints, decisive=decisive)
     cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[0])
     if cause.p_value is not None and not cause.proven and replays_that_can_prove(_ALPHAS[1]) <= (budget - probe.count) // 2:
         cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[1])
@@ -91,13 +97,13 @@ async def find_cause_async(
 async def _attempt(recording, probe: "_Probe", search: StepSearch, budget: int, confidence: float, alpha: float) -> Cause:
     """Search until sure enough, then try to prove it."""
     reserve = min(20, budget // 3)
-    while probe.count < budget - reserve and search.best()[1] < confidence:
-        index = search.next_probe()
-        outcome = await probe.fails(index)
-        if outcome is not None:
-            search.update(index, outcome)
-            probe.history.append((index, outcome))
-        elif probe.is_stuck():
+    while probe.count < budget - reserve and (search.best()[1] < confidence or not probe.history):
+        indices = search.next_probes(min(probe.parallel, budget - reserve - probe.count))
+        for index, outcome in zip(indices, await probe.fail(indices)):
+            if outcome is not None:
+                search.update(index, outcome)
+                probe.history.append((index, outcome))
+        if probe.is_stuck():
             break
     index, sure = search.best()
     cause = Cause(None, sure, False, "", 0, belief=search.posterior(), history=probe.history)
@@ -120,14 +126,11 @@ async def _prove(cause: Cause, probe: "_Probe", search: StepSearch, each: int, a
     if not each:
         cause.explanation = f"The search points at {name}, but no replays were left to prove it."
         return
-    outcomes = []
-    for start in [index] * each + [following] * each:
-        outcome = await probe.fails(start)
-        if outcome is None:
-            # Leaving this replay out would bias the comparison: runs that write may end well more often than others.
-            _explain_block(cause, probe, f"The search points at {name}, but this cannot be proven yet. ")
-            return
-        outcomes.append(outcome)
+    outcomes = await probe.fail([index] * each + [following] * each, stop_when_blocked=True)
+    if None in outcomes:
+        # Leaving this replay out would bias the comparison: runs that write may end well more often than others.
+        _explain_block(cause, probe, f"The search points at {name}, but this cannot be proven yet. ")
+        return
     redone, kept = outcomes[:each], outcomes[each:]
     cause.p_value = fisher_one_sided(sum(redone), len(redone), sum(kept), len(kept))
     cause.fail_rate_redone = sum(redone) / len(redone)
@@ -155,24 +158,27 @@ def _explain_block(cause: Cause, probe: "_Probe", start: str = ""):
 class _Probe:
     """Runs replays and judges them, keeping count."""
 
-    def __init__(self, recording, failed, simulate, seed):
-        self.recording, self.failed, self.simulate = recording, failed, simulate
+    def __init__(self, recording, failed, simulate, seed, parallel):
+        self.recording, self.failed, self.simulate, self.parallel = recording, failed, simulate, max(1, parallel)
         self.seeds = random.Random(seed)
         self.count = 0
         self.blocked = Counter()
         self.history: list[tuple[int, bool]] = []
         self.changed_inputs: list[int] = []  # steps that get other inputs even when nothing is redone
 
-    async def fails(self, index: int | None) -> bool | None:
-        """Replay from a step (None restores everything). None means a write stopped it."""
-        seed = self.seeds.getrandbits(32)
-        run, outcome = await attempt(self.recording, self.failed, index, simulate=self.simulate, seed=seed)
-        self.count += 1
-        if index is None:
-            self.changed_inputs = run.changed_inputs
-        if outcome is None:
-            self.blocked[run.stopped_at.name] += 1
-        return outcome
+    async def fail(self, starts: list[int | None], stop_when_blocked: bool = False) -> list[bool | None]:
+        """Replay from each of these steps (None restores everything). An outcome of None means a write stopped it."""
+        outcomes = []
+        while len(outcomes) < len(starts) and not (stop_when_blocked and None in outcomes):
+            now = [(self.recording, index) for index in starts[len(outcomes) :][: self.parallel]]
+            for run, outcome in await attempts(now, self.failed, parallel=self.parallel, simulate=self.simulate, seeds=self.seeds):
+                self.count += 1
+                outcomes.append(outcome)
+                if run.from_step is None:
+                    self.changed_inputs = run.changed_inputs
+                if outcome is None:
+                    self.blocked[run.stopped_at.name] += 1
+        return outcomes
 
     def is_stuck(self) -> bool:
         blocked = self.blocked.total()

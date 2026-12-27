@@ -1,5 +1,6 @@
 """From a failed run to a proven cause, on agents that really run."""
 
+import asyncio
 import random
 
 import pytest
@@ -110,7 +111,7 @@ def test_wrong_steps_are_rarely_called_proven(make_agent):
     """A redo repeats this mistake 6 times out of 10, so the search is sometimes misled. The proof must catch it."""
     proven = wrong = 0
     for seed in range(40):
-        cause = find_cause(failed_recording(make_agent(10, 4, 0.6), seed), failed, budget=80, seed=seed)
+        cause = find_cause(failed_recording(make_agent(10, 4, 0.6), seed), failed, budget=80, seed=seed, decisive=0.9)
         proven += cause.proven
         wrong += cause.proven and cause.step.index != 4
     assert proven >= 24
@@ -337,3 +338,54 @@ def test_a_first_guess_that_was_wrong_is_not_the_last_word(client):
     causes = [find_cause(recording, failed, seed=seed) for seed in range(100)]
     assert sum(cause.proven and cause.step.index == 3 for cause in causes) >= 98
     assert all(cause.replays <= 100 for cause in causes)
+
+
+def test_what_a_survey_found_makes_the_search_shorter(client):
+    @fathom_trace(client=client, kind="llm_call")
+    def think():
+        return "good" if random.random() < 0.02 else "bad"
+
+    def agent():
+        return [think() for _ in range(8)][-1]
+
+    recording = failed_recording(agent)
+    hopeful = find_cause(recording, failed, seed=3, decisive=0.9)
+    doubtful = find_cause(recording, failed, seed=3, decisive=0.1)
+    assert doubtful.step is None
+    assert doubtful.replays < hopeful.replays
+
+
+def test_an_expectation_alone_is_no_result(make_agent):
+    recording = failed_recording(make_agent(6, 2, 0.3))
+    cause = find_cause(recording, failed, decisive=0.0, confidence=0.6)
+    assert cause.history  # it tried at least one replay before it gave an answer
+
+
+def test_searching_in_parallel_finds_the_same_step_in_fewer_rounds(client):
+    running = most = 0
+
+    @fathom_trace(client=client, kind="llm_call")
+    async def think(i, state):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.001)
+        running -= 1
+        tries["n"] += 1
+        return "bad" if state == "bad" or (i == 5 and tries["n"] % 3 == 0) else "good"
+
+    async def agent():
+        state = "good"
+        for i in range(10):
+            state = await think(i, state)
+        return state
+
+    tries = {"n": 0}
+    while not failed(recording := record(agent)):
+        tries["n"] += 1
+    most = 0
+    cause = find_cause(recording, failed, parallel=4, budget=60)
+    assert cause.step.index == 5
+    assert cause.proven
+    assert cause.replays <= 60
+    assert most == 4

@@ -1,13 +1,15 @@
-"""One replay and its verdict, for everything that counts how often a case fails.
+"""Replays and their verdicts, for everything that counts how often a case fails.
 
 A replay in which the model could not be reached says nothing about the agent, whatever the agent
 made of it. Counting it would blame the agent for a rate limit. So it is run again after a pause.
 """
 
-from collections.abc import Callable
+import asyncio
+import random
+from collections.abc import Callable, Sequence
 
-from fathom_sdk.loops import pause
-from fathom_sdk.replay import Change, Recording, Replay, ReplayError, fingerprint
+from fathom_sdk.loops import pause, settle
+from fathom_sdk.replay import Change, Recording, Replay, ReplayError, fingerprint, python_random_kept, run_sync
 
 _WAITS = (1, 2, 4, 8, 16)  # seconds between tries
 
@@ -47,6 +49,52 @@ async def attempt(
         if run.error is None:
             raise
         return run, True  # it raised instead of giving the result that `failed` wanted to read
+
+
+async def attempts(
+    starts: Sequence[tuple[Recording, int | None]],
+    failed: Callable[[Recording | Replay], bool],
+    change: Change = Change(),
+    *,
+    parallel: int = 1,
+    simulate: dict[str, Callable] | None = None,
+    seeds: random.Random | None = None,
+) -> list[tuple[Replay, bool | None]]:
+    """One attempt from each start, up to `parallel` at a time, in the order asked for.
+
+    An ordinary function runs in threads, an async one in the loop it always had. Agents that draw
+    from Python's `random` run one at a time: there is only one generator, and each replay rewinds it.
+    """
+    seeds = seeds or random.Random()
+    jobs = [
+        lambda start=start, seed=seeds.getrandbits(32): attempt(start[0], failed, start[1], change, simulate=simulate, seed=seed)
+        for start in starts
+    ]
+    if parallel <= 1 or len(jobs) <= 1 or any(recording.uses_random for recording, _ in starts):
+        return [await job() for job in jobs]
+    with python_random_kept():
+        done = []
+        if any(recording.is_async is None for recording, _ in starts):  # loaded from a file: the first replay will tell
+            done = [await jobs[0]()]
+        in_threads = not starts[0][0].is_async
+        return done + await settle(_side_by_side(jobs[len(done) :], parallel, in_threads))
+
+
+async def _side_by_side(jobs, parallel: int, in_threads: bool) -> list:
+    results, waiting = [None] * len(jobs), iter(enumerate(jobs))
+
+    async def work():
+        for index, job in waiting:
+            results[index] = await (asyncio.to_thread(lambda job=job: run_sync(job())) if in_threads else job())
+
+    workers = [asyncio.create_task(work()) for _ in range(min(parallel, len(jobs)))]
+    try:
+        await asyncio.gather(*workers)
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+    return results
 
 
 def _outage(run: Replay) -> BaseException | None:

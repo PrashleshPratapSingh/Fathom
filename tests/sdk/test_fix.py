@@ -1,6 +1,9 @@
 """Whether a fix really helps is decided by running the agent, not by reading it."""
 
+import asyncio
 import random
+import threading
+import time
 
 import pytest
 
@@ -123,3 +126,42 @@ def test_a_write_that_was_not_simulated_is_an_error_not_a_pass(client):
     with pytest.raises(ReplayError, match="simulate"):
         fail_rate(recording, failed)
     assert fail_rate(recording, failed, simulate={"pay": lambda amount: "good"}) == 0.0
+
+
+def test_replays_for_a_fix_can_run_at_the_same_time(client):
+    now = most = 0
+    lock = threading.Lock()
+
+    @fathom_trace(client=client, kind="llm_call")
+    def answer(prompt):
+        nonlocal now, most
+        with lock:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.01)
+        with lock:
+            now -= 1
+        return "good" if prompt == "careful" else "bad"
+
+    recording = record(lambda: answer("hurry"))
+    fix = prove_fix(recording, failed, change=Change(input={"prompt": "careful"}), parallel=5)
+    assert fix.works
+    assert most == 5
+    assert fail_rate(recording, failed, parallel=5) == 1
+
+
+def test_a_changed_agent_may_be_async_where_the_recorded_one_was_not(client):
+    loops = set()
+
+    @fathom_trace(client=client, kind="llm_call")
+    def answer():
+        return "bad"
+
+    @fathom_trace(client=client, kind="llm_call", name="answer")
+    async def better():
+        loops.add(id(asyncio.get_running_loop()))
+        await asyncio.sleep(0)
+        return "good"
+
+    assert prove_fix(record(answer), failed, agent=better, parallel=4).works
+    assert len(loops) == 1

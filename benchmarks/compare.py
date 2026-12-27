@@ -180,7 +180,7 @@ class _Recording:
         self.steps, self.world = world.steps, world
 
     async def replay_async(self, step, change=None, **options):
-        return SimpleNamespace(result=self.world.fails(step), error=None, stopped_at=None, calls=[], changed_inputs=[])
+        return SimpleNamespace(result=self.world.fails(step), error=None, stopped_at=None, calls=[], changed_inputs=[], from_step=step)
 
 
 def _finish(coroutine):

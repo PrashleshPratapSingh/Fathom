@@ -23,6 +23,7 @@ from a step in one branch restores the branches before it and runs the ones afte
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
 import random
 import sys
@@ -159,6 +160,8 @@ class Recording:
         self.error: BaseException | None = None
         self.run_id: UUID | None = None
         self.random_before = _random_state()
+        self.uses_random = False  # whether the run drew from Python's or numpy's generator
+        self.is_async: bool | None = None  # known after the first run
 
     # ── Replaying ──
 
@@ -241,6 +244,7 @@ class Recording:
             "result": pack("the agent's result", self.result),
             "error": pack("", self.error),
             "random_before": pack("", self.random_before),
+            "uses_random": self.uses_random,
             "steps": steps,
         }
         Path(path).write_text(json.dumps(data), encoding="utf-8")
@@ -256,6 +260,7 @@ class Recording:
         recording.result = codec.decode(data["result"])
         recording.error = codec.decode(data["error"])
         recording.random_before = codec.decode(data["random_before"])
+        recording.uses_random = data.get("uses_random", True)  # older files do not say
         for index, fields in enumerate(data["steps"]):
             fields["path"] = tuple(tuple(part) for part in fields["path"])
             fields["span_id"] = UUID(fields["span_id"]) if fields["span_id"] else None
@@ -324,7 +329,9 @@ class _Session:
         follow()
         token, path_token = current_session.set(self), _path.set(())
         try:
-            return await settle(agent(*_copy(args), **_copy(kwargs))), None
+            value = agent(*_copy(args), **_copy(kwargs))
+            self.recording.is_async = inspect.isawaitable(value)
+            return await settle(value), None
         except (Stop, Exception) as error:
             return None, error
         finally:
@@ -349,6 +356,7 @@ class _RecordSession(_Session):
         recording.args, recording.kwargs = _copy(recording.args), _copy(recording.kwargs)
         recording.run_id = current_run_id.get()
         recording.result, recording.error = await self.call_agent(self.agent, recording.args, recording.kwargs)
+        recording.uses_random = _random_state() != recording.random_before
         recording.result = _copy(recording.result)
         self.sort_steps()
         if self.client:
@@ -645,6 +653,16 @@ def _copy_error(error: BaseException) -> BaseException:
         return copy.copy(error).with_traceback(None)
     except Exception:
         return error.with_traceback(None)
+
+
+@contextmanager
+def python_random_kept():
+    """Leave the generators as they were, however many replays used them in between."""
+    before = _random_state()
+    try:
+        yield
+    finally:
+        _set_random_state(before)
 
 
 def _random_state() -> tuple:

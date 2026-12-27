@@ -10,6 +10,7 @@ rates, before and after the jump, are unknown and integrated out. Each next repl
 the one that is expected to teach the most per unit of cost.
 """
 
+import copy
 from math import comb, exp, lgamma, log
 
 # Beta priors on the failure rate. Redoing the decisive step may help a little or a lot,
@@ -18,7 +19,8 @@ from math import comb, exp, lgamma, log
 # After it, failure is expected, though a later step can still save the run by luck.
 _REDO = (1.0, 2.0)
 _LATE = (9.0, 1.0)
-_NO_STEP = 0.1  # prior chance that no single step decides
+_DECISIVE = 0.5  # prior chance that a single step decides, if nothing is known about the agent
+_DOUBT = 0.1  # and how far from certain any such expectation stays
 _HINT_TRUST = 0.5  # how much of the prior a hint may move; the rest stays spread evenly
 
 
@@ -30,18 +32,20 @@ class StepSearch:
         costs: Cost of a replay from each step. Equal by default.
         hints: Suspicion per step, from a judge for example. Never excludes other steps.
         allowed: Steps that may be decisive and may be replayed from. All by default.
+        decisive: Chance that a single step decides at all, before any replay.
     """
 
-    def __init__(self, steps: int, costs=None, hints: dict[int, float] | None = None, allowed=None):
+    def __init__(self, steps: int, costs=None, hints: dict[int, float] | None = None, allowed=None, decisive: float = _DECISIVE):
         self.allowed = sorted(allowed) if allowed is not None else list(range(steps))
         self.costs = [float(costs[j]) if costs else 1.0 for j in self.allowed]
         n = len(self.allowed)
         total = sum(hints.get(j, 0.0) for j in self.allowed) if hints else 0.0
+        decisive = min(max(decisive, _DOUBT), 1 - _DOUBT)
         prior = [
-            (1 - _NO_STEP) * ((1 - _HINT_TRUST) / n + _HINT_TRUST * hints.get(j, 0.0) / total if total else 1 / n)
+            decisive * ((1 - _HINT_TRUST) / n + _HINT_TRUST * hints.get(j, 0.0) / total if total else 1 / n)
             for j in self.allowed
         ]
-        self._log_prior = [log(_NO_STEP)] + [log(p) for p in prior]
+        self._log_prior = [log(1 - decisive)] + [log(p) for p in prior]
         self._failed, self._passed = [0] * n, [0] * n
         self._refresh()
 
@@ -81,6 +85,17 @@ class StepSearch:
             if gain / self.costs[j] > best_value:
                 best, best_value = j, gain / self.costs[j]
         return self.allowed[best]
+
+    def next_probes(self, count: int) -> list[int]:
+        """Several probes to run at the same time, each chosen as if the ones before it went as expected."""
+        ahead, probes = copy.deepcopy(self), []
+        for _ in range(count):
+            step = ahead.next_probe()
+            i = ahead.allowed.index(step)
+            chance = sum(p * (late if h <= i else redo) for h, (p, (redo, late)) in enumerate(zip(ahead._posterior, ahead._rates)))
+            ahead.update(step, chance >= 0.5)
+            probes.append(step)
+        return probes
 
     def _refresh(self):
         total_failed, total_passed = sum(self._failed), sum(self._passed)

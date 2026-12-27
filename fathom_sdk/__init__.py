@@ -6,6 +6,7 @@
     def plan(request): ...
 
     recording = record(agent, "order A1")
+    survey = survey_failures(recordings, failed=lambda run: run.result != "refund")
     cause = find_cause(recording, failed=lambda run: run.result != "refund")
     fix = prove_fix(recording, failed, agent=improved_agent)
 """
@@ -16,6 +17,7 @@ from fathom_sdk.context import current_run_id, current_span_id
 from fathom_sdk.fix import Fix, fail_rate, prove_fix, prove_fix_async
 from fathom_sdk.publish import publish_cause, publish_replay, serve_replays
 from fathom_sdk.replay import Change, Recording, ReplayError, record, record_async
+from fathom_sdk.survey import Survey, survey_failures, survey_failures_async
 from fathom_sdk.tracer import fathom_trace
 from fathom_sdk.types import SpanData
 
@@ -32,6 +34,9 @@ __all__ = [
     "record_async",
     "find_cause",
     "find_cause_async",
+    "Survey",
+    "survey_failures",
+    "survey_failures_async",
     "Fix",
     "fail_rate",
     "prove_fix",
