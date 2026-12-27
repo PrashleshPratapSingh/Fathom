@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import pytest
 
-from benchmarks.laws import as_failed_run, blame_by_step, ceiling, check, repeat_rate_from_pass, run_square, survey_quality
+from benchmarks.laws import as_failed_run, blame_by_step, ceiling, check, compare_searches, repeat_rate_from_pass, run_square, survey_quality
 
 
 def test_repeat_rate_from_published_pass_rates():
@@ -133,3 +133,9 @@ def test_the_survey_keeps_its_promises():
 def test_steps_are_grouped_like_in_the_survey():
     row = {"failed": 1, "steps": [["decide", "llm_call"], ["look", "retrieval"], ["decide", "llm_call"]], "replays": {"0": [0, 0], "2": [1, 0]}}
     assert blame_by_step([row]) == {"decide (first)": [0.5], "decide after look": [0.5]}
+
+
+def test_naming_either_of_two_equally_guilty_steps_counts_as_found():
+    row = {"failed": 1, "steps": [["decide", "llm_call"]] * 3, "replays": {"0": [0] * 10, "1": [0, 1] * 5, "2": [1] * 10}}
+    for line in compare_searches([row, dict(row)], repeats=20):
+        assert sum(line["found"]) >= 34, line["method"]

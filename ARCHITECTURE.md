@@ -79,6 +79,9 @@ or when the budget runs out. For "no step" it also needs the replays alone to sp
 a low expectation (`decisive`) would prove itself, and most of the rare guilty steps would be missed. It then compares f(k) with f(k+1) on new replays with a one-sided Fisher test at 4%. If that
 fails, its replays go into the search, and a second proof at 1% may follow. Together they err at most 5% of the time.
 
+A failure can have two decisive steps. If redoing the proven one still leaves 30% failures or more, the explanation says so, and
+`steps=range(0, k)` searches only the steps before it. `Cause.restarts` counts, for every step, the replays that started there and how many failed.
+
 ## Backend: `backend/app/`
 
 | Endpoint (under `/api/v1`) | |
@@ -105,7 +108,7 @@ says that it is only that.
 ## UI: `frontend/src/`
 
 `utils/trace.ts` turns the answer of `/dag` into versions (the original run and each rewind), `utils/dagTransform.ts`
-lays out the graph, `components/` draws. "Plain language" and "Developer" show the same facts with different words.
+lays out the graph, `components/` draws. `Restarts` shows the replays from a step as squares, failed ones first. "Plain language" and "Developer" show the same facts with different words.
 
 Colours are combination 341 from Sanzo Wada's *A Dictionary of Color Combinations*, plus Yellow Ocher from the same
 book, in `frontend/tailwind.config.js`. Colour always comes with the word for it.
@@ -125,3 +128,8 @@ book, in `frontend/tailwind.config.js`. Colour always comes with the word for it
 `fixes.py` tests changes to that agent with `prove_fix`.
 `natural.py` collects runs of three agents as they come, without choosing or planting anything.
 `laws.py` checks the statements about sets of failures on those runs, and applies them to published benchmark results.
+`accuracy.py` measures how often an answer of `find_cause` is right, on made-up, stored and unselected runs.
+
+## Website: `site/`
+
+One page without a build step. The run at the top is run 1011 of `benchmarks/data/runs.jsonl`, with its measured replays.

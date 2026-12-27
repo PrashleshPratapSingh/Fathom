@@ -1,26 +1,28 @@
 \documentclass[11pt]{article}
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb,amsthm,booktabs,hyperref}
-\newtheorem{proposition}{Proposition}
-\title{Which Step Made My Agent Fail?\\Cheap Replay Search with a Separate Proof}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\title{How Often Can One Step Be to Blame?\\Limits and Proofs for Failure Attribution in AI Agents}
 \author{(authors to be added)}
 \date{Draft, December 2026}
 \begin{document}
 \maketitle
 
-% DRAFT, never typeset yet.
+\typeout{DRAFT, never typeset yet.}
 
 \begin{abstract}
-When a multi-step LLM agent fails, a developer wants to know which step decided it. Reading the trace, by eye or
-with an LLM judge, gives an opinion. Running the agent again from each step gives a measurement, but published
-procedures spend hundreds of replays on one failure. We present Fathom, an open-source debugger that treats the
-question as a search over noisy replays. It keeps a probability for every step and for ``no single step'', chooses each
-replay by the information it is expected to give per model call, and then tests its answer on fresh replays with an
-exact test, so that a step without effect is called proven at most 5\% of the time even when the search model is wrong.
-The same test decides whether a proposed fix works. On simulated failures with 20 steps, Fathom matches the accuracy
-of a screen-and-bisect schedule on clear failures with a quarter of the replays, and we report where it does not. On 40 failed runs of
-an agent with a small real model, it finds the decisive step in 94\% of searches with a third of that schedule's replays, but wrongly names a
-step more often when there is none. That case is common: in 17 of the 20 failures the model made by itself, no single step decided.
+When a multi-step LLM agent fails, methods for failure attribution name the step that caused it. They presuppose that there is one. We show
+that a single cheap number limits how often that can be true. Let $R$ be the chance that a failed run fails again when it is started over.
+Then at most a share $(1-R)/\delta$ of the failures contains a step that raised the chance of failure by $\delta$ or more, for any agent and any mix of
+tasks, and this cannot be improved. The proof uses only that the chance of failure along a run is a martingale. The same argument shows that the average
+blame of a kind of step equals its share of variance, which makes it possible to survey many failures with one replay per step. On 220 unselected runs of a
+small model, $R$ is 90\%, so at most 19\% of the failures can have a step with effect one half; measuring every step finds 13\%.
+Published pass rates put the ceiling at 25\% for the median agent in the hardest domain of $\tau^2$-bench, while in easier domains they
+leave room for a decisive step in every failure. For the failures where a step \emph{is} to blame, we present Fathom, an open-source debugger that
+searches over replays of the agent, may answer ``no single step'', and then tests its answer on fresh replays with an exact test, so that a step
+without effect is called proven at most 5\% of the time even when the search model is wrong. On 40 failed runs of a small agent, half of them with a planted mistake, it finds the decisive step in 94\% of
+searches with half the replays of a screen-and-bisect schedule.
 \end{abstract}
 
 \section{Introduction}
@@ -36,9 +38,13 @@ random, so one replay says little, and many replays at every step are expensive.
 continuations per trajectory on average for a full curve of success probabilities, and that even this schedule finds the exact step in only
 28\% of resampled runs, because failures in long coding tasks often build up over several steps.
 
-We ask a narrower question, the one a developer has while debugging: \emph{is there one step whose redo would have
-changed the outcome, and which?} Answering it does not need the whole curve. Our contributions:
+All of these ask \emph{which} step. We first ask \emph{whether}: how often can there be one step whose redo would have changed the outcome? Then we answer the
+question a developer has while debugging, which step it was, without measuring the whole curve. Our contributions:
 \begin{enumerate}
+\item A sharp limit on the share of failures that can have a decisive step, from the rate at which failed runs fail again, and an identity
+that turns blame into variance (Section~\ref{sec:law}). Both need no model of the agent, no labels and no judge.
+\item A survey that estimates this limit and the blame of each kind of step from one replay per step, with exact tests (Section~\ref{sec:survey}), and
+a check of all of it on unselected runs (Section~\ref{sec:natural}).
 \item A search that models both sources of noise (redoing the right step may not help; later luck may save a run),
 allows the answer ``no single step'', and picks each replay by expected information per model call
 (Section~\ref{sec:search}).
@@ -47,7 +53,7 @@ fixes (Section~\ref{sec:proof}).
 \item An implementation that replays the user's own Python code in place, without checkpoints of the program, never
 repeats writes to the outside world, and can check that a recording is restored exactly (Section~\ref{sec:replay}).
 \item A comparison under controlled failure shapes, including those that break our assumptions
-(Section~\ref{sec:sim}), and on 40 failures of a real model (Section~\ref{sec:real}).
+(Section~\ref{sec:sim}), on 40 failures of a real model (Section~\ref{sec:real}), and on the unselected ones.
 \end{enumerate}
 
 Neither replaying an agent from a step nor bisecting over replays is new; Section~\ref{sec:related} says what is.
@@ -64,12 +70,154 @@ follows, compared with keeping $k$ and redoing only what follows. This is the ne
 under the agent's own policy~\cite{prefix,creditbench}. It says where this agent, as it is, lost the run. It does not say
 that the step looks wrong, and a mistake that the agent makes every time has no effect at any step: redoing it repeats it.
 
+\section{When can a step be guilty at all?}\label{sec:law}
+
+Before searching a failure for its decisive step, one should ask whether there is likely to be one. This section answers that from a number
+that costs one replay per failure.
+
+Draw a task from some distribution and let the agent run on it. Let $X_1,\dots,X_n$ be what the steps produce, including the steps of
+the environment and of a simulated user, let $Y\in\{0,1\}$ indicate failure, and let $f_k=P(Y=1\mid \text{task},X_1,\dots,X_k)$. So
+$p=f_0$ is the failure rate of the task, $f_n=Y$, and on a failed run $f_k$ is the curve $f(k)$ of the last section: replaying from
+a step means drawing the rest of the run again. We write $\Delta_k=f_{k+1}-f_k$ for the effect of step $k$ and
+\[
+R=P(\text{a failed run, started over, fails again})=\frac{E[p^2]}{E[p]} .
+\]
+
+The sequence $f_0,\dots,f_n$ is a martingale. That is well known and has been used to train agents~\cite{briar,a4,skillluck}. What we need are its
+consequences for the runs that \emph{failed}, which are the ones a developer looks at.
+
+\begin{theorem}[Blame is variance]\label{thm:blame}
+For every step $k$, $\;E[\Delta_k\mid Y=1]=E[\Delta_k^2]/P(Y=1)$. Summed over all steps, $\sum_k E[\Delta_k\mid Y=1]=1-R$.
+The same holds for any group of steps, if whether step $k$ belongs to it is known before step $k$ runs.
+\end{theorem}
+\begin{proof}
+Let $g_k\in\{0,1\}$ say whether step $k$ is in the group. It is a function of the past, as is $f_k$. By the tower rule and because
+$E[\Delta_k\mid\text{past}]=0$,
+\[
+E[Y g_k\Delta_k]=E[f_{k+1}g_k\Delta_k]=E[(f_k+\Delta_k)g_k\Delta_k]=E[g_k\Delta_k^2].
+\]
+Divide by $P(Y=1)$. For the sum, $\sum_k\Delta_k=Y-p$, so $E[Y\sum_k\Delta_k]=E[Y]-E[Yp]=E[p]-E[p^2]$.
+\end{proof}
+
+So over a set of failures the average blame of a kind of step is never negative, and nothing cancels: it is zero only if that kind of
+step never moved the odds in \emph{any} run, failed or not. And all steps together share $1-R$, no more.
+
+\begin{theorem}[Repeat-rate law]\label{thm:law}
+For every $\delta\in(0,1]$, the share of failed runs that contain a step with effect at least $\delta$ is at most $(1-R)/\delta$.
+\end{theorem}
+\begin{proof}
+Fix a task and let $x=1-\delta$. If $x=0$, set $h=0$ below. A step with effect at least $\delta$ starts from some $f_k\le x$. Let $\tau$ be the first $k$ with $f_k\le x$, and $\tau=n$ if there is
+none. If the run never gets there, it ends with $f_n>x$, so with $f_n=1$. With $q$ the probability of getting there,
+optional stopping gives $p=E[f_\tau]=h+(1-q)$, where $h=E[f_\tau;\,\text{it gets there}]\le xq$ is the probability of getting there and then failing. Hence $h=p-1+q\ge p-1+h/x$, that is, $h\le\frac{x}{1-x}(1-p)$.
+Also $h\le p$. Both limits give $h\le p(1-p)/\delta$: if $p\ge x$, then $\frac{1-\delta}{\delta}(1-p)\le \frac{p(1-p)}{\delta}$, and if $p<x$, then $1-p>\delta$, so
+$p\le p(1-p)/\delta$. Average over tasks and divide by $P(Y=1)=E[p]$: the share is at most $E[p(1-p)]/(\delta E[p])=(1-R)/\delta$.
+\end{proof}
+
+The inner step, $h\le\frac{x}{1-x}(1-p)$, is known from win probabilities in sport, where it bounds how often a loser was far
+ahead~\cite{blownlead}. We have not found Theorem~\ref{thm:law}, which removes the unknown $p$ of each task, stated elsewhere.
+
+\begin{proposition}
+Theorem~\ref{thm:law} cannot be improved: for every $R$ and $\delta$ with $(1-R)/\delta\le1$ there are tasks and an agent that attain it.
+\end{proposition}
+\begin{proof}
+Let a share of the tasks always fail. In the others one step decides everything and fails with probability $1-\delta$, so its effect on a failed run
+is $\delta$. If the second kind makes up a share $s$ of the \emph{failures}, then $R=(1-s)+s(1-\delta)$, so $s=(1-R)/\delta$.
+\end{proof}
+
+\paragraph{What it says.} If 90\% of failed runs fail again when simply started over, at most 20\% of the failures have a step that raised the
+failure rate by half. For all others the right answer to ``which step?'' is ``none''. Any method, human or model, that names a decisive
+step for every failure is wrong on at least the remaining 80\%, however good it is. The law needs the failures as they came. It says
+nothing about errors that were planted, which is one more reason why planted errors are a poor stand-in for real ones.
+
+\paragraph{Published benchmarks.}
+Benchmarks that run every task several times already contain $R$. If $\mathrm{pass}^k$ is the chance that $k$ runs of a task
+all succeed~\cite{taubench}, then $E[p(1-p)]=\mathrm{pass}^1-\mathrm{pass}^2$ and
+\[
+R=1-\frac{\mathrm{pass}^1-\mathrm{pass}^2}{1-\mathrm{pass}^1}.
+\]
+We applied this to all 74 results of text agents on the $\tau^2$-bench leaderboard that give both numbers
+(Table~\ref{tab:published}). We ran nothing; the numbers are as published. In the hardest domain, banking, the
+failures of all 28 agents repeat at least 78\% of the time, so for none of them can more than 44\% of the failures have a step with effect $0.5$ or
+more, and for the median agent it is a quarter. In retail and telecom the median agent succeeds much more often, its failures are mostly bad luck, and
+the law leaves room for a decisive step in all of them.
+
+Within each domain, the better an agent is, the less its failures repeat. Part of this is arithmetic: if agents differed only in their average success
+rate and not in how unequal the tasks are to them, $1-R$ would grow in proportion to it. Still, it has a practical reading.
+Looking for a guilty step pays for agents that mostly work. For agents that mostly fail, the
+agent itself is the fault.
+
+\begin{table}[t]
+\centering\small
+\caption{The repeat-rate law on published results ($\tau^2$-bench, text agents). Medians over agents, with the range. $\rho$: rank correlation between success rate and $R$.}\label{tab:published}
+\begin{tabular}{lrrrrr}
+\toprule
+Domain & Agents & Success & $R$ & Failures with a decisive step, at most & $\rho$\\
+\midrule
+Banking & 28 & 29\% (10--55) & 87\% (78--97) & 25\% (6--44) & $-0.84$\\
+Airline & 15 & 69\% (49--84) & 73\% (60--89) & 55\% (22--79) & $-0.57$\\
+Retail & 16 & 75\% (61--84) & 49\% (35--83) & 100\% (34--100) & $-0.81$\\
+Telecom & 15 & 87\% (34--98) & 30\% (6--90) & 100\% (19--100) & $-0.96$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Surveying many failures}\label{sec:survey}
+
+Theorem~\ref{thm:blame} also makes many failures cheap to examine together. Replay each failed run \emph{once} from every model call, with outcomes
+$Z_0,\dots,Z_{n-1}$, and set $Z_n=1$. Then $Z_{k+1}-Z_k$ is an unbiased estimate of the effect of step $k$ in that run. It is useless for one run, but its average over runs estimates the
+average blame of that kind of step, and all averages add up to $1-\hat R$ exactly. Pairs from the same run also cancel what the runs differ in.
+
+If a kind of step never matters, the replays on both sides of it follow the same law, and the difference is as likely to have one sign as the
+other. So an exact sign-flip test needs no further assumption. We correct for the number of kinds with Holm's method, give intervals for matched
+pairs~\cite{agresti}, and an exact one-sided limit for $R$~\cite{clopper}, hence for the ceiling $(1-R)/\delta$.
+A group may be named by anything known before the step runs, such as the tool that ran before it, but not by what the step
+produced; otherwise Theorem~\ref{thm:blame} fails and luck would be reported as a cause.
+
+On made-up agents with 40 failed runs each, where the truth is known, the 95\% intervals held it 96\% of the time, a step that never matters was named in 0.3\% of surveys, and the one-sided 95\% ceiling was too low in 2.5\%.
+
+\section{Unselected runs}\label{sec:natural}
+
+The law speaks about failures as they come, so we collected runs without choosing any: 220 runs of Qwen3-4B, one per task, in the order of
+the tasks. Two set-ups play a number game (combine given numbers to reach a target), once with quick answers and once with the model thinking first; the third is the
+refund agent of Section~\ref{sec:real} on new cases. For every model call of every run, failed or not, we replayed ten times (four times in the last two set-ups). All recordings were restored exactly.
+
+\begin{table}[t]
+\centering\small
+\caption{The laws on unselected runs. Intervals: 95\% bootstrap over tasks.}\label{tab:natural}
+\begin{tabular}{lrrrr}
+\toprule
+& Quick game & Thinking game & Refund agent & Together\\
+\midrule
+Runs, of which failed & 120, 84 & 60, 41 & 40, 25 & 220, 150\\
+Failure rate, counted & 70\% & 68\% & 62\% & 68\% (62--75)\\
+Failure rate, foretold by replays from the start & 71\% & 70\% & 57\% & 68\% (63--74)\\
+\midrule
+$R$, failed runs started over & 90\% & 93\% & 85\% & 90\% (87--93)\\
+$R=E[p^2]/E[p]$, all tasks & 90\% & 92\% & 84\% & 90\% (87--92)\\
+\midrule
+Total blame, $1-R$ & 10\% & 7\% & 15\% & 10\% (7--13)\\
+Total squared effect / failure rate & 11\% & 8\% & 5\% & 9\% (6--13)\\
+\midrule
+Ceiling $(1-R)/0.5$ & 19\% & 13\% & 30\% & 19\% (13--27)\\
+Failures with a decisive step, measured & 11\% & 7\% & 32\% & 13\% (8--19)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:natural} checks each statement by two routes. The failure rate counted on the runs agrees with the one foretold by replays from the start.
+The rate at which failed runs fail again agrees with $E[p^2]/E[p]$ over \emph{all} tasks. The total blame $1-R$, taken from failed runs only, agrees with the total squared effect over all runs divided by the failure rate,
+as Theorem~\ref{thm:blame} says. And the measured share of failures with a decisive step, 13\%, stays below the ceiling of 19\%. The measured share is itself
+too high if anything: with few replays per step, chance pushes some effects over the threshold. That is also why the refund agent alone, with 25 failures and four replays per step, shows 32\% next to a ceiling of 30\% (12--52).
+
+No kind of step was significant in the survey. That is what small blame looks like: here all steps together share 10\%, so $1-R$ leaves little to find.
+
+
 \section{Search}\label{sec:search}
 
 Hypothesis $H_k$ says that step $k$ alone decides: $f(j)=a$ for $j\le k$ and $f(j)=b$ for $j>k$. Hypothesis $H_\varnothing$
 says that $f$ is constant. Both rates are unknown, with priors $a\sim\mathrm{Beta}(1,2)$ and $b\sim\mathrm{Beta}(9,1)$: a redo
-must have some chance to help, and after the decisive step failure is expected but not certain. We give $H_\varnothing$ prior
-probability $0.1$ and split the rest evenly, or half evenly and half by an LLM judge's votes, so that a wrong judge costs
+must have some chance to help, and after the decisive step failure is expected but not certain. The hypotheses $H_k$ together get prior
+probability $\pi$, by default $0.5$, or the ceiling of Theorem~\ref{thm:law} when a survey has measured $R$. We split it evenly over the steps, or half evenly and half by an LLM judge's votes, so that a wrong judge costs
 replays but cannot exclude a step.
 
 Let $s_i,u_i$ count the failures and successes of replays from step $i$. With $A=(\sum_{i\le k}s_i,\sum_{i\le k}u_i)$ and
@@ -82,6 +230,11 @@ The next replay starts at the step $j$ that maximises $I_j/c_j$. Here $c_j$ is t
 $j$ makes, plus one, and $I_j$ is the mutual information between the hypothesis and the outcome, computed with
 the two rates at their posterior means. One pass over the steps computes $I_j$ for all $j$. The search stops
 when one hypothesis reaches probability $0.95$ or when the budget is spent, less a reserve for the proof.
+
+For $H_\varnothing$ there is a second condition. Suppose $\pi=0.16$. Then ``95\% sure that there is no such step'' is nearly true before the first
+replay, and a search that stops there would be right in 95\% of these answers and still miss a large part of the few steps that decide. So the
+search answers ``none'' only if the replays alone, without the prior, also favour it over the steps by $20$ to $1$. A low $\pi$ then makes it harder to name a step, as
+it should, but not easier to overlook one.
 
 With known, symmetric noise this would be probabilistic bisection~\cite{horstein,pba,noisy}. Here the noise is unknown
 and differs between the two sides, and one side may be free of noise.
@@ -111,7 +264,9 @@ The proposition needs every proof replay to finish. A replay that is stopped at 
 outcome, and leaving it out would bias the comparison: runs that end in a new write may succeed more often than others. So if
 one proof replay is stopped, Fathom proves nothing and asks for a stand-in for that write.
 
-The guarantee is about a step with \emph{no} effect. A proven step may still be one of several that matter.
+The guarantee is about a step with \emph{no} effect. A proven step may still be one of several that matter. If redoing it leaves a failure rate of $0.3$ or
+more, Fathom says so and can search the steps before it alone. Among our 40 real failures, two have two decisive steps. When the first answer is followed by such
+a second search, both steps are proven in 80 and in 67 of 100 tries, with 141 and 116 replays in all.
 
 \paragraph{Fixes.} Given a change to one step or a new version of the agent's code, Fathom runs the case $m$ times without
 and $m$ times with it and applies the same test. This addresses the mistakes that no redo can cure. The guarantee holds for
@@ -129,7 +284,7 @@ order. Concurrent branches are ordered one after another by when they were start
 A step declares whether it reads or writes. A write is never carried out in a replay. The same call as in the recording returns the recorded
 result, a stand-in given by the user is called, and any other write stops the replay and is reported. A \emph{certificate}
 restores all steps while running the code between them and compares inputs and result with the recording. Measuring this has been asked for
-as a reporting standard~\cite{standard}.
+as a reporting standard~\cite{standard}, and hidden randomness and state are known to make replays drift from their recordings~\cite{fidelity}.
 
 Two limits follow. Code between two recorded steps belongs to the earlier one as far as the search can tell. And state
 that the agent keeps outside itself, in global variables for example, is not restored. An agent object is copied for each replay.
@@ -157,11 +312,11 @@ $b$: when only later steps are.}\label{tab:sim}
 & \multicolumn{2}{c}{Binary search} & \multicolumn{2}{c}{Every step} & \multicolumn{2}{c}{Screen, bisect} & \multicolumn{2}{c}{Fathom}\\
 \midrule
 One step, $a=.05$, $b=1$ & 100\% & 35 & 100\% & 160 & 100\% & 122 & 100\% & 29\\
-One step, $a=.5$, $b=1$ & 99\% & 35 & 52\% & 160 & 81\% & 139 & 100\% & 72\\
-One step, $a=.8$, $b=1$ & 66\% & 35 & 4\% & 160 & 12\% & 100 & 49\% & 98\\
-One step, $a=.05$, $b=.8$ & 6\% & 38 & 92\% & 160 & 99\% & 149 & 97\% & 50\\
-Three steps, $.1,.4,.7,1$ & 87\% & 35 & 40\% & 160 & 81\% & 174 & 86\% & 93\\
-No step, always repeated & 0\% & 32 & 100\% & 160 & 100\% & 56 & 100\% & 45\\
+One step, $a=.5$, $b=1$ & 99\% & 35 & 52\% & 160 & 81\% & 139 & 99\% & 76\\
+One step, $a=.8$, $b=1$ & 66\% & 35 & 4\% & 160 & 12\% & 100 & 29\% & 77\\
+One step, $a=.05$, $b=.8$ & 6\% & 38 & 92\% & 160 & 99\% & 149 & 98\% & 49\\
+Three steps, $.1,.4,.7,1$ & 87\% & 35 & 40\% & 160 & 81\% & 174 & 82\% & 94\\
+No step, always repeated & 0\% & 32 & 100\% & 160 & 100\% & 56 & 100\% & 10\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -170,7 +325,8 @@ Table~\ref{tab:sim} shows three things. First, when a step clearly decides, all 
 Second, simple binary search is a strong baseline as long as nothing can save the run after the decisive step, and
 collapses when later luck exists (6\%). It also blames a step when the agent simply repeats its mistake. Third, Fathom is not better when a redo
 rarely helps, where binary search is right more often, nor when three steps share the damage, where all three search methods perform alike.
-In those cases its proof stage mostly withholds the word: it called 3\% and 39\% of the answers proven. Across all
+In those cases its proof stage mostly withholds the word: it called 2\% and 32\% of the answers proven. The weak steps are the price of
+starting with $\pi=0.5$: with $\pi=0.9$ the search found 49\% of them, but needed 45 replays instead of 10 to see that a mistake is always repeated. Across all
 shapes, fewer than 1\% of searches ended in a proof for a step without effect.
 
 \section{Failures of a real model}\label{sec:real}
@@ -200,40 +356,65 @@ LLM judge & 33\% (11--56) & 0\% & 0 & 0\\
 Binary search & 95\% (84--100) & 0\% & 24 & 112\\
 Every step & 94\% (86--100) & 98\% (96--100) & 70 & 310\\
 Screen, bisect & 97\% (92--100) & 97\% (93--100) & 67 & 304\\
-Fathom & 94\% (84--100) & 82\% (66--97) & 51 & 195\\
+Fathom & 94\% (84--100) & 89\% (78--99) & 35 & 131\\
 \bottomrule
 \end{tabular}
 \end{table}
 
 Table~\ref{tab:real} confirms part of the simulation. Methods that replay find the decisive step in about 95\% of searches; the judge, which is the same small model
-reading the run, finds it in 33\%. When there is a decisive step, Fathom needs 34 replays and the screen-and-bisect schedule 97.
-When there is none, the order is reversed, 59 against 31, and Fathom is also \emph{less accurate}: in 18\% of these searches it still names a
-step, where the schedule does so in 3\%. Nearly all of those answers are reported as not proven. Fathom proved a step in 50\% of all
-searches: in nearly every search with a decisive step, and in 0.7\% of those with no single step. No proof fell on a step whose measured effect was zero or less.
+reading the run, finds it in 33\%. When there is a decisive step, Fathom needs 34 replays and the screen-and-bisect schedule 96.
+When there is none, it needs 23 and the schedule 31, but Fathom is \emph{less accurate}: in 10\% of these searches it still names a
+step, where the schedule does so in 2\%. Nearly all of those answers are reported as not proven. Fathom proved a step in nearly every search with a
+decisive step, and in 0.4\% of those with no single step. No proof fell on a step whose measured effect was zero or less.
+
+\paragraph{What the law adds.} The natural failures repeat 92\% of the time, so at most 16\% of them can have a decisive step. With that number as $\pi$, Fathom names a step
+in 7\% of the searches without one, at the same cost, and finds the decisive ones as often as before. With $\pi=0.9$, as in an earlier version of this work, it named one in 18\% and
+spent 58 replays on these runs instead of 23.
 
 \paragraph{A fix that was none.} In the first two natural failures the model settled its questions one way and then calculated the other way,
 in the shape of the example formula in its prompt. We replaced the example and ran every other case ten times with the old and ten times with the new prompt.
 On the 18 remaining natural failures the failure rate went from 91\% to 92\%, and no case passed the test of Section~\ref{sec:proof}. On the 20 cases the agent
 had solved, it went from 14\% to 12\%, and one case passed, no more than chance allows in 38 tests at the 5\% level. The change looked plausible and did nothing.
 
-\paragraph{Live.} The numbers above replay stored outcomes. We also ran the search against the model itself, on six new failures. It found
+\paragraph{Live.} The numbers above replay stored outcomes. We also ran an earlier version of the search, with $\pi=0.9$, against the model itself, on six new failures. It found
 and proved the planted step in all four planted ones, with 27 to 49 replays. For the two natural ones, it answered ``no single step'' once
 and named a step without a proof once, after 80 and 100 replays.
 
 
+\paragraph{How far an answer can be trusted.} The settings of the search were chosen on simulated runs. We then asked three questions of every answer on the 150 unselected failures, in
+3{,}000 searches. When Fathom says ``proven'', the step had a measured effect of at least $0.2$ in 99.7\% of the cases. When every effect is below $0.2$, it answers ``no single step'' in 99.5\%. The average search used 24 replays. How often it names a step with effect $0.5$ or more, where there is one, depends on how well we know the right answer: in 98\% of searches on the 9 such runs with ten measured
+replays per step, and in 69\% on the 11 with four, where a measured effect of $0.5$ is often noise. We split the runs in this way after seeing where the misses were. Asking for 99\% confidence and allowing 200 replays gives 99.8\%, 97.8\%, 96\% and 70\%, for 57 replays. So a proof can be relied
+on, and a missing answer less so. We added ``names one of them'' after seeing that two of the 40 stored failures have two decisive steps; the stricter measure in Table~\ref{tab:real}
+counts the largest only.
+
 \section{Related work}\label{sec:related}
 
 \paragraph{Judging traces.} Who\&When~\cite{whowhen} and Who\&When Pro~\cite{whowhenpro} score methods that read a failed
-trace against labels. A survey~\cite{survey} reviews 55 papers. Shen et al.~\cite{prefix} find that for 66\% of judge labels the
+trace against labels. Both take a decisive step as given; Who\&When picks the earliest if there are several. A survey~\cite{survey} reviews 55 papers. The best judge of Who\&When Pro finds the step in 74\% of
+text runs, and its accuracy falls to about a half on long ones. Raj et al.~\cite{searchproblem} improve a judge by letting it search. Shen et al.~\cite{prefix} find that for 66\% of judge labels the
 agent's chance of success does not fall at the labelled step.
 
 \paragraph{Intervening.} Causal Agent Replay~\cite{car} resamples each step with confidence intervals and splits credit with
 Shapley values, validated on synthetic models. DoVer~\cite{dover} and REFLECT~\cite{reflect} let an LLM propose a cause and an edit
-and check them by replay. CreditBench~\cite{creditbench} and prefix values~\cite{prefix} measure whole curves to evaluate judges.
+and check them by replay. The authors of DoVer also call blaming a single step often ill-posed, because different changes can repair the same run. The law says how often. CreditBench~\cite{creditbench} and prefix values~\cite{prefix} measure whole curves to evaluate judges.
 Closest to our search, the latter also bisects and also uses Fisher's test, between neighbouring points of the curve. We differ in
 goal and cost: we do not estimate the curve, we model ``no single step'', we weigh information against the cost of a replay, and
 we test on replays that did not choose the step. Error localisation by binary search over rollouts also serves the training
 of reasoning models~\cite{omegaprm,elpo}, and resampling measures the importance of sentences in a chain of thought~\cite{anchors}.
+
+\paragraph{Probability along a run.} Several works use that the chance of success along a run is a martingale. BRIAR~\cite{briar} and A$^4$~\cite{a4} split the variance
+of the outcome over the steps to train a model and to place samples, and Li~\cite{variancethought} bounds how often a single draw at one step moves the outcome by a given amount, to find the forks where a reasoning model's choices matter. That bound is about all draws at one state, ours about all steps of the runs that failed. Pan and Sch\"olkopf~\cite{skillluck} separate the agent's part of a return from
+luck. We use the same split for the opposite question, what is true of the runs that \emph{failed}, and get a statement that needs no curve at all.
+
+\paragraph{Repeated runs.} That many failures repeat has been seen in several places. Shen et al.~\cite{prefix} call tasks that always succeed or always fail
+uninformative and leave them out. In coding agents, most failures are the same wrong patch again~\cite{confident}, and the task explains
+most of what predicts a failure~\cite{difficulty}; only 22 to 41\% of the tasks in that study both failed and succeeded. Glass et al.~\cite{creditbench} find no decisive step in 181 of 364 fully labelled trajectories. Zhou et al.~\cite{variance}
+derive what repeated runs can buy in code evaluation. On the other side, coding agents could often still be rescued when they gave up~\cite{process}. Theorem~\ref{thm:law} says how these observations are tied together.
+
+Two recent studies give numbers that can be compared with it. Luan et al.~\cite{resample} started 536 failed runs of multi-agent systems over, with the same model, temperature and
+checker, and at most $6.9\%$ were repaired within three attempts. So at least $93.1\%$ failed again at each attempt on average, and by the law at most $14\%$ of these failures can have a step
+with effect $0.5$. Naagarajan and Streif~\cite{structural} find a decisive step that replay confirms in $11\%$ of their failures on $\tau$-bench, and in anything from none to $87\%$ on other
+benchmarks. Their definition differs from ours, but a spread this wide fits the law if $R$ differs as much between these benchmarks as it does within $\tau^2$-bench.
 
 \paragraph{Fixes and regression tests.} Chronicle~\cite{chronicle} replays recorded incidents against new code. ASSAY~\cite{assay} tests edits of
 an agent's harness on paired continuations with a Bayesian rule. ReplayRCA~\cite{replayrca} scores proposed repairs against a placebo. Liao and
@@ -242,9 +423,13 @@ Liang~\cite{whom} show that repairs should be verified with the agent that will 
 \section{Limits}
 
 Fathom needs an agent that can be run again and an outcome that code can judge. Its search assumes one decisive step; the
-proof does not, but a developer who reads only the named step may miss a second one. The cause is relative to the agent's own
-behaviour: a different model could fail elsewhere. Our real failures come from one task and one small model, the decisive steps among them
-were all planted by us, and the judge we compare with is that same small model; larger models may repeat themselves less and judge better. Simulated curves follow our own hypotheses in four of six shapes, which favours our search.
+proof does not. A second one is found only if the user follows the hint and searches again. The cause is relative to the agent's own
+behaviour: a different model could fail elsewhere. All runs of our own come from one small model, and the judge we compare with is that same small model; larger models may
+repeat themselves less and judge better. For larger models we only have the published pass rates, which give the limit but not how much of it is used.
+
+The laws of Section~\ref{sec:law} need replays that follow the process that made the recording: the same model, prompt, tools and
+data, and failures that were not selected by their cause. A survey reports its own violation in part: a kind of step with clearly \emph{negative} blame means that one of
+these does not hold. The laws bound steps with a large effect. A failure can also build up over many small ones, and then the ceiling says nothing about it. Simulated curves follow our own hypotheses in four of six shapes, which favours our search.
 
 \begin{thebibliography}{99}\small
 \bibitem{whowhen} S. Zhang et al. Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems. arXiv:2505.00212, 2025.
@@ -266,5 +451,21 @@ were all planted by us, and the judge we compare with is that same small model; 
 \bibitem{horstein} M. Horstein. Sequential Transmission Using Noiseless Feedback. IEEE Transactions on Information Theory, 1963.
 \bibitem{pba} P. I. Frazier, S. G. Henderson, R. Waeber. Probabilistic Bisection Converges Almost as Quickly as Stochastic Approximation. arXiv:1612.03964, 2016.
 \bibitem{noisy} D. Dereniowski, A. {\L}ukasiewicz, P. Uzna\'nski. Noisy (Binary) Searching: Simple, Fast and Correct. arXiv:2107.05753, 2021.
+\bibitem{taubench} S. Yao, N. Shinn, P. Razavi, K. Narasimhan. $\tau$-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains. arXiv:2406.12045, 2024. Leaderboard of $\tau^2$-bench: github.com/sierra-research/tau2-bench, commit 9daa383.
+\bibitem{blownlead} J. Pipping-Gam\'on, A. J. Wyner. The Blown Lead Paradox: A Pathwise Calibration Benchmark for Win Probability Forecasts. arXiv:2601.18774, 2026.
+\bibitem{briar} T. Yang, H. Zhang, Y. Chen, Z. Li. BRIAR: Martingale Belief Smoothing on Bifurcation-Guided Reasoning Trees. arXiv:2611.34746, 2026.
+\bibitem{a4} H. Ding et al. A$^4$: Tree-Based Adaptive Action Anticipation and Allocation for LLM Agent Evolution. arXiv:2612.40763, 2026.
+\bibitem{skillluck} H.-R. Pan, B. Sch\"olkopf. Skill or Luck? Return Decomposition via Advantage Functions. arXiv:2402.12874, 2024.
+\bibitem{variancethought} Y. Li. The Variance of Thought: Policy Variance, Critical Forks, and Local Credit Assignment. arXiv:2608.22467, 2026.
+\bibitem{confident} A. Mehta. Confident and Wrong: Silent Semantic Failures in Coding Agents. arXiv:2603.25764, 2026.
+\bibitem{difficulty} M. EsfandyariDoulabi et al. Disentangling Task Difficulty from Run-Level Failure in Agent Failure Prediction. arXiv:2610.05572, 2026.
+\bibitem{process} X. Zhao et al. Failure is a Process: The Anatomy of CLI Coding Agent Trajectories. arXiv:2607.09510, 2026.
+\bibitem{variance} Y. Zhou, L. Y. Choi, J. Wen, W. Ye, J. Yao. How Much Can Repeated Running Buy? A Measured Variance Ceiling for LLM Code Evaluation. arXiv:2606.00920, 2026.
+\bibitem{resample} Z. Luan et al. Repair or Resample? Rethinking Failure Debugging in LLM Multi-Agent Systems. arXiv:2608.25920, 2026.
+\bibitem{structural} R. A. Naagarajan, S. Streif. Structural Baselines Matter for Agent Failure Detection and Attribution. arXiv:2610.16661, 2026.
+\bibitem{searchproblem} H. Raj et al. Root-Cause Attribution Is a Search Problem: Continual Search for Long-Horizon Agent Failures. arXiv:2609.13463, 2026.
+\bibitem{fidelity} Y. Liu, Q. Lu. Replay Fidelity in LLM Agent Evaluation: Randomness, Hidden State, and Test Oracles in AppWorld. arXiv:2611.11216, 2026.
+\bibitem{agresti} A. Agresti, Y. Min. Simple Improved Confidence Intervals for Comparing Matched Proportions. Statistics in Medicine, 2005.
+\bibitem{clopper} C. J. Clopper, E. S. Pearson. The Use of Confidence or Fiducial Limits Illustrated in the Case of the Binomial. Biometrika, 1934.
 \end{thebibliography}
 \end{document}

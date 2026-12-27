@@ -8,7 +8,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[What it is](#what-is-fathom) · [Quick start](#quick-start) · [Your own agent](#use-it-on-your-own-agent) · [How it works](#how-it-works) · [Results](#results) · [Limits](#limits)
+[What it is](#what-is-fathom) · [Quick start](#quick-start) · [Your own agent](#use-it-on-your-own-agent) · [How it works](#how-it-works) · [Results](#results) · [Limits](#limits) · [The research](docs/RESEARCH.md)
 
 </div>
 
@@ -96,6 +96,10 @@ It prints something like this:
 Doing 'pick_tool' (steps[0]) again, the run failed 5 of 13 times. Keeping it and redoing only what
 follows, it failed 13 of 13 times. So this step decided the failure.
 ```
+
+If redoing that step still leaves many failures, Fathom says that an earlier step may matter too. Pass `steps=range(0, k)` to look
+for it among the steps before *k*. Pass `confidence=0.99, budget=200` to
+get a proof more often, for about twice the replays.
 
 Async agents work the same way with `record_async`, `find_cause_async` and `prove_fix_async`. Pass `parallel=8` to any of these
 functions to run several replays at once.
@@ -199,27 +203,44 @@ have moved that chance much, however suspicious one looks in the trace. The [dra
 
 ## Results
 
-**On a real model.** 40 failed runs of a refund agent on Qwen3-4B: in 20 the model went wrong by itself, in 20 we planted one
-wrong reply. We replayed every model step 20 times to learn the right answer, then let each method search.
+**On failures as they came.** 220 runs of two small agents on Qwen3-4B, one per task, none picked by hand. 150 failed. We replayed
+every model step several times to learn the right answer, then let Fathom search.
+
+| | Quick (default) | Thorough (`confidence=0.99, budget=200`) |
+|---|---|---|
+| When it says "proven", the step really changed the outcome | **99.7%** | **99.8%** |
+| Says "no single step" when there is none | **99.5%** | **97.8%** |
+| Names a decisive step when there is one, on runs we measured 10 times per step (9 runs) | **98%** | 96% |
+| The same on runs we measured only 4 times per step (11 runs) | 69% | 70% |
+| Replays per search | 24 | 57 |
+
+So you can act on a proof. A missing answer is weaker evidence. In the last row the right answer is itself uncertain, because four
+replays per step measure it badly, so part of the 31% may be our measurement and not the search. More runs, measured better, have to show how much.
+
+The limit from the survey held as well: 90% of the failed runs failed again when started over, which allows a decisive step in at most 19% of them,
+and measuring every step found one in 13%.
+
+**Against other methods.** 40 failed runs of the refund agent: in 20 the model went wrong by itself, in 20 we planted one
+wrong reply. Every model step was replayed 20 times.
 
 | | LLM judge | Binary search | Screen and bisect | Fathom |
 |---|---|---|---|---|
 | Finds the decisive step (18 runs) | 33% | 95% | **97%** | 94% |
-| Says "no single step" when there is none (17 runs) | 0% | 0% | **97%** | 82% |
-| Replays per search | 0 | **24** | 67 | 51 |
+| Says "no single step" when there is none (17 runs) | 0% | 0% | **97%** | 89% |
+| Replays per search | 0 | **24** | 67 | 35 |
 
 What this shows, good and bad:
 
 - Replaying beats asking a model for its opinion by far. The judge here is the same small model.
-- Fathom needs fewer replays than "screen and bisect", our version of the schedule from
+- Fathom needs half the replays of "screen and bisect", our version of the schedule from
   [Shen et al.](https://arxiv.org/abs/2610.17633). Binary search is cheaper still, but always blames some step.
-- When no step is to blame, Fathom still names one in 18% of searches, almost always marked as not proven.
+- When no step is to blame, Fathom still names one in 10% of these searches, almost always marked as not proven.
 - In 17 of the model's own 20 failures no single step was to blame: it repeats the same mistake. All 18 decisive steps were
   planted ones. For such an agent, `prove_fix` matters more than `find_cause`.
 - `prove_fix` also says no. A prompt change that looked right to us left the failure rate where it was, 91% before and 92% after,
   and was not called a fix in any of the 18 failed cases we tried it on.
 
-This is one task and one small model.
+All of this is one small model. Larger models are the next experiment.
 
 <details>
 <summary><b>Simulated failures, where we choose the right answer</b></summary>
@@ -231,18 +252,19 @@ This is one task and one small model.
 | What happens when the decisive step is redone | Binary search | Screen and bisect | Fathom |
 |---|---|---|---|
 | The run nearly always succeeds | 100%, 35 | 100%, 122 | 100%, **29** |
-| It succeeds half the time | 99%, **35** | 81%, 139 | **100%**, 72 |
-| It succeeds 1 in 5 times | **66%**, 35 | 12%, 100 | 49%, 98 |
-| It nearly always succeeds, but later luck also saves 1 in 5 | 6%, 38 | **99%**, 149 | 97%, 50 |
-| No single step: three share the damage | **87%**, 35 | 81%, 174 | 86%, 93 |
-| No step at all: the mistake is always repeated | 0%, 32 | 100%, 56 | 100%, **45** |
+| It succeeds half the time | 99%, **35** | 81%, 139 | 99%, 76 |
+| It succeeds 1 in 5 times | **66%**, 35 | 12%, 100 | 29%, 77 |
+| It nearly always succeeds, but later luck also saves 1 in 5 | 6%, 38 | **99%**, 149 | 98%, 49 |
+| No single step: three share the damage | **87%**, 35 | 81%, 174 | 82%, 94 |
+| No step at all: the mistake is always repeated | 0%, 32 | 100%, 56 | 100%, **10** |
 
 Fewer than 1% of searches in any row ended in a proof for a step that makes no difference. These failures partly follow the
 assumptions of our own search, which favours it.
 
 </details>
 
-Full tables: [real model](benchmarks/results/real.md), [simulation](benchmarks/results/simulated.md). Run the simulation yourself with
+Full tables: [unselected runs and the limit](benchmarks/results/laws.md), [accuracy](benchmarks/results/accuracy.md),
+[comparison](benchmarks/results/real.md), [simulation](benchmarks/results/simulated.md). Run the simulation yourself with
 `pip install -e ".[dev]"` and `python -m benchmarks.simulate`.
 
 ## Limits
@@ -282,7 +304,9 @@ backend/       FastAPI server and PostgreSQL storage
 frontend/      web UI in React and TypeScript
 agents/        example agents: a trip planner, and a refund desk and a number game for a real model
 benchmarks/    the experiments behind the results, with their data
+docs/          the research question, the path and the reading list
 paper/         draft of the paper
+site/          the introduction website, one page: open site/index.html
 tests/         tests of the library, the agents and the benchmarks
 ```
 

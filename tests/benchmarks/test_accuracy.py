@@ -27,3 +27,10 @@ def test_with_two_decisive_steps_either_counts_as_decisive():
 def test_every_group_has_runs():
     assert [len(runs_of("made-up", 2)), len(runs_of("stored"))] == [12, 40]
     assert all(row["planted_step"] is None for row in runs_of("unselected"))
+
+
+def test_unselected_runs_are_split_by_how_well_the_answer_is_known():
+    replays = lambda group: {len(outcomes) for row in runs_of(group) for outcomes in row["replays"].values()}
+    exact, rough = "unselected, 10 replays a step", "unselected, 4 replays a step"
+    assert (replays(exact), replays(rough)) == ({10}, {4})
+    assert len(runs_of(exact)) + len(runs_of(rough)) == len(runs_of("unselected"))

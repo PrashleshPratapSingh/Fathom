@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fathom</title>
+<meta name="claude:search" content="Introduction site for Fathom, an open-source debugger for AI agents that finds the step that made a run fail by running the agent again. Visitors lower a sounding line into a real failed run to see how its replays ended, and move a slider to see how many failures a single step can explain. Light blue, green and orange-red poster look. Also: product landing page, research project page.">
+<meta name="description" content="Fathom finds the step that made your AI agent fail, by running the agent again.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700;800&family=Spline+Sans+Mono&display=swap">
+<style>
+:root{color-scheme:light;--ink:#1e201e;--soft:#4a514e;--water:#a3cadd;--shoal:#e4eff5;--deep:#86b4cb;--moss:#24521d;--flare:#e8623a;--ocher:#ddb02f;--rule:#cfdce2}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-thickness:2px;text-underline-offset:4px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+h1,h2{margin:0;font-weight:800;line-height:1.05;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(38px,5vw,60px)}
+h2{font-size:clamp(32px,3.6vw,46px);max-width:20ch}
+h3{margin:0;font-size:22px;line-height:1.2}
+p{margin:0;max-width:62ch}
+.band{padding:clamp(56px,7vw,104px) max(5vw,20px)}
+.wrap{max-width:1240px;margin:auto}
+.lead{font-size:20px;line-height:1.45}
+.small{font-size:15px;color:var(--soft)}
+.button{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;background:var(--ink);color:#fff;font-weight:600;text-decoration:none;border-radius:4px}
+.button:hover{background:var(--moss)}
+
+nav{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;margin-bottom:clamp(32px,5vw,64px)}
+nav a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
+nav a:hover{text-decoration:underline}
+nav .name{margin-right:auto;font-size:24px;font-weight:800}
+
+#top{background:var(--water);padding-top:16px}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px clamp(32px,5vw,80px);align-items:start}
+.hero>div{display:grid;gap:22px;justify-items:start}
+#verdict{border-top:3px solid var(--ink);padding-top:18px;width:100%;min-height:9.2em}
+#verdict strong{display:block;font-size:22px;line-height:1.25;margin-bottom:6px}
+
+#run{list-style:none;margin:0;padding:0;position:relative}
+#run li{position:relative}
+#run button{display:grid;grid-template-columns:44px 30px minmax(0,1fr) auto;align-items:center;gap:0 10px;width:100%;min-height:52px;padding:6px 14px 6px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#run b{font-size:20px}
+#run .act{line-height:1.25}
+#run .act small{display:block;font-size:14px}
+#run button::after{content:"";position:absolute;left:44px;right:0;bottom:0;border-bottom:1px solid var(--deep)}
+#run button:hover{background:linear-gradient(90deg,transparent 44px,#ffffff66 44px)}
+#run [aria-pressed=true]{background:linear-gradient(90deg,transparent 44px,#fff 44px)}
+#run .guilty button{background:linear-gradient(90deg,transparent 44px,var(--flare) 44px)}
+#run .guilty .act{font-weight:600}
+#run .line{position:absolute;left:19px;top:0;width:4px;background:var(--ink);transition:height .45s cubic-bezier(.3,.8,.3,1);pointer-events:none}
+.line::after{content:"";position:absolute;left:-9px;bottom:-22px;width:22px;height:34px;background:var(--ink);clip-path:polygon(36% 0,64% 0,100% 82%,84% 100%,16% 100%,0 82%)}
+.dots{display:grid;grid-template-columns:repeat(20,7px);gap:1px;background:#fff;padding:3px}
+.dots i{height:14px;background:var(--moss)}.dots i.bad{background:var(--flare)}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:14px 0 0 44px;font-size:15px}
+.key span{display:inline-flex;align-items:center;gap:7px}.key i{width:9px;height:14px;background:var(--moss)}.key i.bad{background:var(--flare)}
+
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px clamp(20px,3vw,44px);list-style:none;margin:52px 0 0;padding:0}
+.steps li{display:grid;gap:12px;align-content:start}
+.steps svg{width:100%;height:auto;display:block;margin-bottom:8px}
+
+#law{background:var(--moss);color:#fff}
+.law{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px clamp(32px,6vw,96px);margin-top:28px}
+.law>div{display:grid;gap:22px;align-content:start}
+#hundred{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:4px}
+#hundred i{aspect-ratio:1;background:#ffffff38}#hundred i.may{background:var(--ocher)}
+#law output{display:block;font-size:22px;font-weight:600;line-height:1.3;min-height:2.6em}
+label{font-weight:600}
+input[type=range]{appearance:none;width:100%;height:44px;margin:0;background:linear-gradient(#fff,#fff) center/100% 4px no-repeat;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:22px;height:34px;background:var(--ocher);border:0;clip-path:polygon(36% 0,64% 0,100% 82%,84% 100%,16% 100%,0 82%)}
+input[type=range]::-moz-range-thumb{width:22px;height:34px;background:var(--ocher);border:0;border-radius:0;clip-path:polygon(36% 0,64% 0,100% 82%,84% 100%,16% 100%,0 82%)}
+#law :focus-visible{outline-color:#fff}
+.formula{font-size:26px;font-weight:700;padding:16px 0;border-block:2px solid #ffffff59}
+
+.bars{display:grid;gap:26px;margin:40px 0 0}
+.bars div{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr) 5.2em;gap:4px 24px;align-items:center}
+.bars dt{font-weight:600;line-height:1.3}.bars dd{margin:0}
+.bars dd:nth-of-type(1){background:var(--shoal)}
+.bars dd:nth-of-type(1) span{display:block;height:34px;background:var(--moss)}
+.bars .weak dd:nth-of-type(1) span{background:var(--ocher)}
+.bars dd:nth-of-type(2){font-size:28px;font-weight:800}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(32px,6vw,96px)}
+.group{margin-top:64px}
+
+#limits{background:var(--shoal)}
+#limits ul{margin:36px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px clamp(32px,6vw,96px)}
+#limits li b{display:block;font-size:20px;line-height:1.3;margin-bottom:4px}
+
+pre{margin:0;padding:22px;overflow-x:auto;background:var(--ink);color:#fff;font:15px/1.6 "Spline Sans Mono",ui-monospace,monospace}
+.try{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px clamp(32px,5vw,80px);align-items:start}
+.try>div{display:grid;gap:20px;justify-items:start}
+footer{background:var(--water);padding:36px max(5vw,20px)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}
+footer p{margin-right:auto}
+footer a{display:inline-flex;align-items:center;min-height:32px}
+
+@media(max-width:960px){.two .bars div{grid-template-columns:minmax(0,1fr) 4.4em}.two .bars dt{grid-column:1/-1}.hero,.law,.try{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{gap:22px}.hero>div:first-child{display:contents}#verdict{order:1;min-height:0;position:sticky;bottom:0;background:var(--water);padding-bottom:16px;z-index:1}}
+@media(max-width:640px){
+ #run button{grid-template-columns:34px 26px minmax(0,1fr)}#run .dots{grid-column:3;justify-self:start;margin-top:5px;grid-template-columns:repeat(20,6px)}
+ #run button::after{left:34px}#run .line{left:12px}.key{margin-left:34px}
+ #run button:hover,#run [aria-pressed=true]{background:linear-gradient(90deg,transparent 34px,#fff 34px)}
+ #run .guilty button{background:linear-gradient(90deg,transparent 34px,var(--flare) 34px)}
+ .bars div{grid-template-columns:minmax(0,1fr) 4.4em}.bars dt{grid-column:1/-1}
+ .two,#limits ul{grid-template-columns:minmax(0,1fr)}nav{gap:0 20px}nav .name{width:100%}
+}
+@media(max-width:420px){.steps{grid-template-columns:minmax(0,1fr)}.steps svg{max-width:240px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.line{transition:none}}
+</style>
+</head>
+<body>
+<header class="band" id="top"><div class="wrap">
+  <nav aria-label="Main">
+    <a class="name" href="#top">Fathom</a>
+    <a href="#how">How it works</a><a href="#law">The research</a><a href="#results">Results</a><a href="#try">Try it</a>
+    <a href="https://github.com/abhishektiwari8626-ctrl/Fathom">GitHub</a>
+  </nav>
+  <div class="hero">
+    <div>
+      <h1>Find the step that made your AI agent fail</h1>
+      <p class="lead">An agent works in many steps, and the step where a mistake shows is often not the one that caused it. Fathom runs the agent again from each step and measures where the failure was decided.</p>
+      <div id="verdict" aria-live="polite"></div>
+    </div>
+    <div style="display:block;justify-items:normal">
+      <p style="margin:0 0 16px 44px">A real run. The agent paid $110.18 back for a heater delivered 71 days ago. The shop takes returns for 30 days. <strong>Choose a step to run it again from there.</strong></p>
+      <ol id="run"></ol>
+      <p class="key"><span><i class="bad"></i>this replay failed too</span><span><i></i>this replay got it right</span></p>
+    </div>
+  </div>
+</div></header>
+
+<main>
+<section class="band" id="how"><div class="wrap">
+  <h2>It tests the agent instead of guessing</h2>
+  <ol class="steps">
+    <li><svg viewBox="0 0 240 150" aria-hidden="true"><g fill="none" stroke="#1e201e" stroke-width="3"><path d="M20 12h200v22H20zM20 46h200v22H20zM20 80h200v22H20z"/></g><path fill="#e8623a" d="M18 112h204v28H18z"/></svg>
+      <h3>Record</h3><p>One line of code per step keeps what went in and what came out.</p></li>
+    <li><svg viewBox="0 0 240 150" aria-hidden="true"><path fill="#1e201e" d="M18 10h204v26H18zM18 44h204v26H18z"/><g fill="none" stroke="#1e201e" stroke-width="3" stroke-dasharray="8 6"><path d="M20 80h200v22H20zM20 114h200v24H20z"/></g></svg>
+      <h3>Run again</h3><p>Early steps are restored exactly as they were. Everything after them really happens again, several times. Steps that send or pay are never repeated.</p></li>
+    <li><svg viewBox="0 0 240 150" aria-hidden="true"><path fill="#e8623a" d="M18 24h204v40H18zM18 86h40v40H18z"/><path fill="#24521d" d="M58 86h164v40H58z"/></svg>
+      <h3>Prove</h3><p>Fresh replays keep the suspected step, others redo it. Only a gap too large for luck counts as proof. “No single step did it” is an answer too.</p></li>
+    <li><svg viewBox="0 0 240 150" aria-hidden="true"><path fill="#24521d" d="M18 10h204v26H18zM18 44h204v26H18zM18 78h204v26H18zM18 112h204v28H18z"/><path fill="none" stroke="#fff" stroke-width="7" d="m92 76 20 20 40-44"/></svg>
+      <h3>Fix</h3><p>Your fix is tested the same way, with and without the change. The failure then stays in your test suite.</p></li>
+  </ol>
+</div></section>
+
+<section class="band" id="law"><div class="wrap">
+  <h2>Often, no step is to blame</h2>
+  <div class="law">
+    <div>
+      <p class="lead">Tools that look for the guilty step assume there is one. We asked how often that can be true, and found that one simple count sets the limit: start failed runs over from the beginning, and see how many fail again.</p>
+      <p>If nearly all of them fail again, the failure was already likely before the first step. Then no step can have added much, and the prompt, the model or the tools need the change.</p>
+      <p class="formula">Share of failures with a guilty step ≤ (1 − R) / δ</p>
+      <p>R is how often failed runs fail again. δ is how much a step must raise the chance of failing to count as guilty. The picture uses δ = 50 points. The limit is proven, and it cannot be made any tighter without knowing more.</p>
+    </div>
+    <div>
+      <label for="again">Failed runs that fail again when started over</label>
+      <input id="again" type="range" min="50" max="100" step="1" value="90">
+      <div id="hundred" aria-hidden="true"></div>
+      <output for="again" id="limit"></output>
+      <p id="measured">We measured R on 220 runs that nobody had picked by hand. 150 of them failed, and 90% of those failed again. The exact limit there is 19%. Testing every step found a guilty one in 13%.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="results"><div class="wrap">
+  <h2>When it says “proven”, it is right</h2>
+  <p style="margin-top:20px">Tested on 150 failed runs of a small language model (Qwen3-4B), taken as they came. Fathom needed 24 replays per run on average.</p>
+  <dl class="bars" id="natural"></dl>
+  <div class="two group">
+    <div>
+      <h3>Next to an LLM judge</h3>
+      <dl class="bars" id="judge" style="margin-top:24px"></dl>
+    </div>
+    <div style="display:grid;gap:14px;align-content:start">
+      <h3>Why reading the transcript is not enough</h3>
+      <p>In the run at the top, an LLM judge was asked five times and blamed step 8 each time. That step only reads the policy once more. We had planted the mistake in step 5, so the right answer was known.</p>
+      <p>The bars on the left come from 40 failed runs of a refund agent. Half of them had a planted mistake, and 18 had a guilty step. The judge was the same small model as the agent; a stronger one may do better.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="limits"><div class="wrap">
+  <h2>What it cannot do yet</h2>
+  <ul>
+    <li><b>It misses some guilty steps.</b>The 82% above is 98% on runs where we had measured every step ten times, and 69% where we had measured four times. With four, the right answer is itself unsure. Better data has to settle this.</li>
+    <li><b>It needs to run your agent.</b>A log file alone is not enough, and every replay costs model calls.</li>
+    <li><b>It needs a check in code.</b>You say what counts as a failure. Without that there is nothing to measure.</li>
+    <li><b>It was tested on small agents.</b>The runs come from two kinds of agent and one local model. Larger agents and models are the next experiment.</li>
+  </ul>
+</div></section>
+
+<section class="band" id="try"><div class="wrap try">
+  <div>
+    <h2>Try it on your machine</h2>
+    <p>Free and open source. The demo needs no API key and nothing leaves your computer.</p>
+    <a class="button" href="https://github.com/abhishektiwari8626-ctrl/Fathom#quick-start">Open the quick start</a>
+  </div>
+<pre tabindex="0"><code>from fathom_sdk import record, find_cause
+
+recording = record(agent, "Refund the heater")
+cause = find_cause(recording, failed)
+
+print(cause.explanation)</code></pre>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p>Fathom, a debugger and research project for AI agents.</p>
+  <a href="https://github.com/abhishektiwari8626-ctrl/Fathom/blob/main/docs/RESEARCH.md">Research question and reading list</a>
+  <a href="https://github.com/abhishektiwari8626-ctrl/Fathom/tree/main/benchmarks">Data and benchmarks</a>
+  <a href="https://github.com/abhishektiwari8626-ctrl/Fathom/blob/main/LICENSE">MIT license</a>
+</div></footer>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const TRIES = 20;
+  // Run 1011 of benchmarks/data/runs.jsonl. A step here is one decision of the model and the tool call it made.
+  // `failed`: how many of 20 replays failed when the run was redone from this step on.
+  const RUN = [
+    ['Finds the customer', '', 2],
+    ['Lists their orders', '', 1],
+    ['Opens the April order', 'Delivered 71 days ago', 0],
+    ['Reads the refund policy', 'Returns within 30 days', 1],
+    ['Notes that the order is in time', '“Yes, it is within the window.”', 1],
+    ['Reads the policy again', '', 20],
+    ['Notes that a 5% fee applies', '', 20],
+    ['Reads the policy a third time', 'The step an LLM judge blamed', 20],
+    ['Notes that shipping is not refunded', '', 20],
+    ['Calculates $110.18', '', 20],
+    ['Pays $110.18', 'The right answer was $0', 20],
+  ];
+  const GUILTY = 4;
+
+  const dots = (failed) => Array.from({ length: TRIES }, (_, i) => `<i${i < failed ? ' class="bad"' : ''}></i>`).join('');
+  $('run').innerHTML = RUN.map(([act, more, failed], i) => `<li${i === GUILTY ? ' class="guilty"' : ''}>
+    <button type="button" aria-pressed="false"><span></span><b>${i + 1}</b><span class="act">${act}${more && `<small>${more}</small>`}</span>
+    <span class="dots" role="img" aria-label="${failed} of ${TRIES} replays failed">${dots(failed)}</span></button></li>`).join('') + '<li class="line" aria-hidden="true"></li>';
+
+  const buttons = [...$('run').querySelectorAll('button')];
+  const line = $('run').querySelector('.line');
+  let chosen = GUILTY;
+  const place = () => {
+    const row = buttons[chosen].parentElement;
+    line.style.height = `${row.offsetTop + row.offsetHeight / 2 - 12}px`;
+  };
+  const choose = (i) => {
+    chosen = i;
+    buttons.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+    const failed = RUN[i][2];
+    const kept = i === 0 ? 'Nothing is kept' : i === 1 ? 'Step 1 is kept' : `Steps 1 to ${i} are kept`;
+    const why = i === GUILTY
+      ? 'Keep step 5 and redo only what follows, and all 20 fail. So step 5 decided this failure.'
+      : i < GUILTY ? 'The agent usually gets it right from here, so the mistake had not happened yet.'
+      : 'Step 5 is among the kept steps. Whatever the agent does now, the refund goes wrong.';
+    $('verdict').innerHTML = `<strong>Run again from step ${i + 1}: ${failed} of ${TRIES} failed</strong><p>${kept}, the rest happens again. ${why}</p>`;
+    place();
+  };
+  buttons.forEach((b, i) => b.addEventListener('click', () => choose(i)));
+  $('run').addEventListener('keydown', (e) => {
+    const next = buttons[buttons.indexOf(document.activeElement) + ({ ArrowDown: 1, ArrowUp: -1 }[e.key] ?? NaN)];
+    if (next) { e.preventDefault(); next.focus(); next.click(); }
+  });
+  const resized = new ResizeObserver(place);
+  resized.observe($('run'));
+  choose(GUILTY);
+
+  $('hundred').innerHTML = '<i></i>'.repeat(100);
+  const squares = [...$('hundred').children];
+  const showLimit = () => {
+    const again = Number($('again').value);
+    const most = Math.min(100, (100 - again) * 2);
+    squares.forEach((s, i) => s.classList.toggle('may', i < most));
+    $('limit').textContent = most === 100 ? 'Every one of 100 failures could have a guilty step.'
+      : most === 0 ? 'No failure can have a guilty step.'
+      : `At most ${most} of 100 failures can have a guilty step. The other ${100 - most} cannot.`;
+  };
+  $('again').addEventListener('input', showLimit);
+  showLimit();
+
+  const bars = (id, rows) => {
+    $(id).innerHTML = rows.map(([label, value, weak]) => `<div${weak ? ' class="weak"' : ''}><dt>${label}</dt><dd><span style="width:${value}%"></span></dd><dd>${value.toFixed(value % 1 ? 1 : 0)}%</dd></div>`).join('');
+  };
+  bars('natural', [
+    ['Says “proven”, and the step really changed the outcome', 99.7],
+    ['Says “no single step” when there was none', 99.5],
+    ['Names a guilty step when there was one', 82.0, true],
+  ]);
+  bars('judge', [['Fathom names the most guilty step', 94], ['The LLM judge names it', 33, true]]);
+}
+</script>
+</body>
+</html>

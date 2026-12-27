@@ -193,8 +193,8 @@ def compare_searches(rows, repeats: int = 20) -> list[dict]:
                 world = World(run, rng)
                 answer = method(world, rng)
                 replays.append(world.replays)
-                if target is not None:
-                    found.append(answer.step == target)
+                if target is not None:  # with few replays, two steps can have the same measured effect
+                    found.append(answer.step is not None and truth.effect(answer.step) >= truth.effect(target) - 1e-9)
                 if nothing:
                     silent.append(answer.step is None)
         lines.append({"method": name, "found": found, "silent": silent, "replays": mean(replays), "repeats": repeats})
