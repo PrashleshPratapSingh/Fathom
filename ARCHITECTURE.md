@@ -129,7 +129,9 @@ book, in `frontend/tailwind.config.js`. Colour always comes with the word for it
 `natural.py` collects runs of three agents as they come, without choosing or planting anything.
 `laws.py` checks the statements about sets of failures on those runs, and applies them to published benchmark results.
 `accuracy.py` measures how often an answer of `find_cause` is right, on made-up, stored and unselected runs.
+`unseen.py` tries five small agents of other shapes, each with a mistake hidden in a known place.
 
 ## Website: `site/`
 
-One page without a build step. The run at the top is run 1011 of `benchmarks/data/runs.jsonl`, with its measured replays.
+One page without a build step. The run at the top is run 1011 of `benchmarks/data/runs.jsonl`, with its measured replays. Each thread in
+the picture is one replay, and each small square further down is one counted case. `tests/test_site.py` checks the numbers against the results.

@@ -104,6 +104,15 @@ get a proof more often, for about twice the replays.
 Async agents work the same way with `record_async`, `find_cause_async` and `prove_fix_async`. Pass `parallel=8` to any of these
 functions to run several replays at once.
 
+### Which agents does it work on?
+
+Any agent written in Python that can run again, if code can tell a good result from a bad one. It does not matter which model it uses.
+There is no ready-made connection to agent frameworks yet, so you mark the steps yourself.
+
+To check this, we wrote five small agents after Fathom was finished and hid a mistake in each, with a stand-in for the model. In three the
+mistake was in one step, in two it was in the prompt or the code. Fathom gave the right answer in 500 of 500 searches
+([table](benchmarks/results/unseen.md)). These are simple cases. The harder tests with a real model are under [Results](#results).
+
 ### Trace OpenAI or Anthropic calls with one line
 
 ```python

@@ -9,28 +9,54 @@ PAGE = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
 RESULTS = ROOT / "benchmarks" / "results"
 
 
+def rows_of(name):
+    lines = (RESULTS / name).read_text(encoding="utf-8").splitlines()
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in lines if line.startswith("|")]
+
+
+def shown(element):
+    return re.search(rf'id="{element}">([\d.]+)', PAGE)[1]
+
+
 def test_the_run_at_the_top_is_the_recorded_one():
     rows = [json.loads(line) for line in (ROOT / "benchmarks/data/runs.jsonl").read_text(encoding="utf-8").splitlines()]
     run = next(row for row in rows if row["seed"] == 1011)
     measured = [sum(failed for failed, *_ in run["replays"][start]) for start in sorted(run["replays"], key=int)]
-    shown = [int(n) for n in re.findall(r"^    \['.*, (\d+)\],$", PAGE, re.M)]
-    assert shown == measured
+    on_page = [int(n) for n in re.findall(r"^    \['.*, (\d+)\],$", PAGE, re.M)][:len(measured)]
+    assert on_page == measured
     assert all(len(replays) == 20 for replays in run["replays"].values())
     guilty = int(re.search(r"GUILTY = (\d+)", PAGE)[1])
     assert guilty * 2 == run["planted_step"]  # a step on the page is a model call and the tool it used
-    assert set(run["judge"]) == {14} and "blamed step 8 each time" in PAGE
+    assert run["judge"] == [14] * 5 and "blamed step 8 each time, five times out of five" in PAGE
+
+    failed = sum(measured)
+    assert f">{20 * len(measured) - failed} worked<" in PAGE and f">{failed} failed<" in PAGE
+    assert f"{measured[guilty]} of 20 failed" in PAGE and f"{measured[guilty + 1]} of 20 failed" in PAGE
 
 
-def test_the_bars_are_the_published_results():
-    accuracy = (RESULTS / "accuracy.md").read_text(encoding="utf-8")
-    (row,) = [line for line in accuracy.splitlines() if line.startswith("| unselected (") and "default" in line]
-    natural = re.search(r"bars\('natural', \[(.*?)\]\);", PAGE, re.S)[1]
-    shares = re.findall(r"', ([\d.]+)", natural)
-    assert len(shares) == 3
-    assert all(f"{share}%" in row for share in shares)
+def test_the_proofs_and_shares_are_the_published_results():
+    (row,) = [row for row in rows_of("accuracy.md") if row[0] == "unselected (150)" and row[1] == "default"]
+    right, proofs = re.match(r"([\d.]+)% of (\d+)", row[2]).groups()
+    assert f"<h2>{proofs} proofs. One was wrong.</h2>" in PAGE and f"squares('proofs', {proofs}, 'no', (i) => i === " in PAGE
+    assert f"{(int(proofs) - 1) / int(proofs):.1%}" == f"{right}%"
+    assert row[3].startswith(f"{float(shown('named')):.1f}%")
+    assert row[5] == f"{shown('silent')}%"
 
-    real = (RESULTS / "real.md").read_text(encoding="utf-8")
-    fathom, judge = re.search(r"bars\('judge', \[\[.*?, (\d+)\], \[.*?, (\d+), true\]\]\)", PAGE).groups()
-    found = {cells[1].strip(): cells[3] for line in real.splitlines() if len(cells := line.split("|")) > 4}
-    assert found["Fathom"].strip().startswith(f"{fathom}%")
-    assert found["LLM judge"].strip().startswith(f"{judge}%")
+    found = {row[0]: row[2] for row in rows_of("real.md") if len(row) > 2}
+    assert found["Fathom"].startswith(f"{shown('fathom')}%")
+    assert found["LLM judge"].startswith(f"{shown('judge')}%")
+
+
+def test_the_share_of_failures_with_a_guilty_step():
+    measured = next(row for row in rows_of("laws.md") if row[0].startswith("Measured: failures with a decisive step"))
+    assert measured[-1].startswith(f"{shown('share')}%")
+    lit = re.search(r"squares\('hundred', 100, 'one', \(i\) => \[(.*?)\]", PAGE)[1].split(", ")
+    assert len(set(lit)) == int(shown("share"))
+
+
+def test_the_agents_it_had_never_seen():
+    published = [row for row in rows_of("unseen.md") if " of " in row[-1]]
+    on_page = re.findall(r"^    \['(.*?)', '(.*?)', '(.*?)', (\d+)\],$", PAGE, re.M)
+    assert [[a, b, c, f"{n} of 100"] for a, b, c, n in on_page] == [[a, b, c.strip("`"), d] for a, b, c, d in published]
+    said = re.sub("<.*?>", "", re.search(r'id="said">(.*?)</code>', PAGE)[1])
+    assert said in (RESULTS / "unseen.md").read_text(encoding="utf-8")
