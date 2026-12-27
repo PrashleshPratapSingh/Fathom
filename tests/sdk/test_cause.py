@@ -434,3 +434,10 @@ def test_a_step_that_explains_everything_gets_no_such_note(make_agent):
 def test_steps_to_search_must_be_a_range_of_the_run(client, steps):
     with pytest.raises(ValueError, match="steps"):
         find_cause(two_guilty_steps(client), failed, steps=steps)
+
+
+def test_the_cause_counts_every_replay_by_where_it_restarted(make_agent):
+    cause = find_cause(failed_recording(make_agent(12, 7, 0.1)), failed, seed=1)
+    assert sum(tried for _, tried in cause.restarts.values()) == cause.replays - 1  # the first one restored everything
+    assert cause.restarts[7][0] < cause.restarts[7][1]
+    assert cause.restarts[8][0] == cause.restarts[8][1]  # once it went wrong, it stays wrong

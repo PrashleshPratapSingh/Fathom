@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { EvaluationResponse, SpanResponse } from '../types/api';
-import { asPercent, formatDuration, stepName } from '../utils/format';
+import { asPercent, formatDuration, plural, stepName } from '../utils/format';
 import { evaluationOf, explanationOf, KIND_LABEL, NoRewind, Step, TONE_LABEL } from '../utils/trace';
 import { Payload } from './Payload';
+import { Restarts } from './Restarts';
 import { RewindEditor } from './RewindEditor';
 import { TONE_TEXT, ToneMark } from './ToneMark';
 
@@ -158,11 +159,21 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         </p>
         <h2 className="break-words text-title font-bold">{stepName(span.name, isDevMode)}</h2>
         {verdict && <p className="mt-2 font-semibold">{verdict}</p>}
-        <p className={`mt-2 flex items-center gap-2 font-semibold ${TONE_TEXT[tone]}`}>
-          <ToneMark tone={tone} />
-          {TONE_LABEL[tone]}
-          {step.role === 'origin' && tone === 'failure' && belief === null && ', and the first to go wrong'}
-        </p>
+        {step.restarts && (
+          <div className="mt-3">
+            <p>
+              Redone from here {plural(step.restarts.tried, 'time')}, failed {step.restarts.failed}
+            </p>
+            <Restarts restarts={step.restarts} className="mt-1" />
+          </div>
+        )}
+        {!(step.restarts && tone === 'unchecked') && (
+          <p className={`mt-2 flex items-center gap-2 font-semibold ${TONE_TEXT[tone]}`}>
+            <ToneMark tone={tone} />
+            {TONE_LABEL[tone]}
+            {step.role === 'origin' && tone === 'failure' && belief === null && ', and the first to go wrong'}
+          </p>
+        )}
         {replayNote ? (
           <p className="mt-3 max-w-[65ch] bg-ocher-light p-3">{replayNote}</p>
         ) : tone === 'held' ? (

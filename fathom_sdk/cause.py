@@ -45,6 +45,7 @@ class Cause:
     blocked_by: str | None = None  # a step that writes and stopped the replays
     belief: dict[int | None, float] = field(default_factory=dict)  # probability per step index
     history: list[tuple[int, bool]] = field(default_factory=list)  # (replayed from, failed) that the search learned from
+    restarts: dict[int, tuple[int, int]] = field(default_factory=dict)  # per step: (failed, all) replays that started there
 
 
 def find_cause(recording: Recording, failed: Callable[[Recording | Replay], bool], **options) -> Cause:
@@ -95,7 +96,7 @@ async def find_cause_async(
     cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[0])
     if cause.p_value is not None and not cause.proven and replays_that_can_prove(_ALPHAS[1]) <= (budget - probe.count) // 2:
         cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[1])
-    cause.replays = probe.count
+    cause.replays, cause.restarts = probe.count, {index: (bad, tried) for index, (bad, tried) in sorted(probe.restarts.items())}
     if cause.proven and cause.step.index and cause.fail_rate_redone >= _STILL_FAILS:
         cause.explanation += (
             f" Even so, redoing it still failed {cause.fail_rate_redone:.0%} of the time, so an earlier step may matter too. "
@@ -176,6 +177,7 @@ class _Probe:
         self.count = 0
         self.blocked = Counter()
         self.history: list[tuple[int, bool]] = []
+        self.restarts: dict[int, list[int]] = {}
         self.changed_inputs: list[int] = []  # steps that get other inputs even when nothing is redone
 
     async def fail(self, starts: list[int | None], stop_when_blocked: bool = False) -> list[bool | None]:
@@ -188,6 +190,10 @@ class _Probe:
                 outcomes.append(outcome)
                 if run.from_step is None:
                     self.changed_inputs = run.changed_inputs
+                elif outcome is not None:
+                    counts = self.restarts.setdefault(run.from_step, [0, 0])
+                    counts[0] += outcome
+                    counts[1] += 1
                 if outcome is None:
                     self.blocked[run.stopped_at.name] += 1
         return outcomes

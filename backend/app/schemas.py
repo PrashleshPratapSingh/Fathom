@@ -131,6 +131,7 @@ class CauseCreate(BaseModel):
     blocked_by: str | None = None  # a step that writes, where replays had to stop
     explanation: str
     belief: dict[UUID, float] = Field(default_factory=dict)
+    restarts: dict[UUID, tuple[int, int]] = Field(default_factory=dict)  # (failed, all) replays from each step
 
 
 # ──────────────────────────────────────────
@@ -240,6 +241,7 @@ class RootCauseAttribution(BaseModel):
     replays: int = 0
     blocked_by: str | None = None
     belief: dict[UUID, float] = Field(default_factory=dict)
+    restarts: dict[UUID, tuple[int, int]] = Field(default_factory=dict)  # (failed, all) replays from each step
     path: list[UUID] = Field(default_factory=list)
     explanation: str
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DagResponse, RootCauseAttribution, SpanResponse } from '../src/types/api';
 import { atMostPercent } from '../src/utils/format';
-import { buildVersions, describeVersion, whyNoRewind } from '../src/utils/trace';
+import { buildVersions, describeVersion, noteFor, whyNoRewind } from '../src/utils/trace';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const REPLAYED_AT = Date.parse('2026-01-02T09:30:00Z');
@@ -67,7 +67,7 @@ test('a replay that stopped before a write says where', () => {
 
 const CAUSE = {
   method: 'replay' as const, span_id: 'plan', proven: true, confidence: 0.97, p_value: 0.004, fail_rate_redone: 0.2,
-  fail_rate_kept: 1, replays: 31, belief: { plan: 0.97 }, path: ['plan'], explanation: 'From the SDK.', blocked_by: null,
+  fail_rate_kept: 1, replays: 31, belief: { plan: 0.97 }, restarts: { plan: [2, 12] as [number, number] }, path: ['plan'], explanation: 'From the SDK.', blocked_by: null,
 };
 
 test('a proven cause is the finding, even when the step itself looks fine', () => {
@@ -76,6 +76,18 @@ test('a proven cause is the finding, even when the step itself looks fine', () =
   assert.equal(version.cause?.proven, true);
   const { headline } = describeVersion(version, name);
   assert.equal(headline, 'Step\u00a03, plan, decided this failure');
+});
+
+test('each step carries the replays that restarted there', () => {
+  const [version, rewind] = buildVersions(dag([...RUN, ...REPLAY], CAUSE));
+  assert.deepEqual(version.steps.map((s) => s.restarts), [null, null, { failed: 2, tried: 12 }, null, null]);
+  assert.ok(rewind.steps.every((s) => s.restarts === null)); // they belong to the recorded run
+});
+
+test('causes stored before replays were counted still load', () => {
+  const { restarts, ...older } = CAUSE;
+  const [version] = buildVersions(dag(RUN, older));
+  assert.ok(version.steps.every((s) => s.restarts === null));
 });
 
 test('an unproven cause is worded as likely', () => {
@@ -153,4 +165,22 @@ test('a rewind is only offered when something can run it', () => {
   assert.equal(whyNoRewind(plan, run('completed', false)), 'no agent');
   assert.equal(whyNoRewind(plan, run('running', true)), 'running');
   assert.equal(whyNoRewind(again, run('completed', true)), 'replay');
+});
+
+test('with a cause, a step says what happened when it was redone instead of "not checked"', () => {
+  const [version] = buildVersions(dag(RUN, { ...CAUSE, restarts: { plan: [2, 12], search: [9, 9], send: [1, 1] } }));
+  assert.deepEqual(version.steps.map((s) => noteFor(s, version)), [
+    'No replay started here', 'No replay started here', 'Decided the failure', 'Failed 9 of 9', 'Failed 1 of 1',
+  ]);
+});
+
+test('a proven cause that leaves many failures says that an earlier step may matter too', () => {
+  const detail = (fail_rate_redone: number) => describeVersion(buildVersions(dag(RUN, { ...CAUSE, fail_rate_redone }))[0], name).detail;
+  assert.match(detail(0.35)!, /still failed 35% of the time.*earlier step/);
+  assert.doesNotMatch(detail(0.2)!, /earlier step/);
+});
+
+test('the first step has nothing before it to look at', () => {
+  const first = { ...CAUSE, span_id: 'pipeline', fail_rate_redone: 0.5 };
+  assert.doesNotMatch(describeVersion(buildVersions(dag(RUN, first))[0], name).detail!, /earlier step/);
 });

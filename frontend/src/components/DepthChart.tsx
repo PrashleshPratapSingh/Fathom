@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { formatDuration, stepName } from '../utils/format';
 import { explanationOf, isDecisive, KIND_LABEL, noteFor, Step, Tone, Version } from '../utils/trace';
 import { useMedia } from '../utils/useMedia';
+import { Restarts } from './Restarts';
 import { TONE_TEXT, ToneMark } from './ToneMark';
 
 interface DepthChartProps {
@@ -69,6 +70,22 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
 
   return (
     <div>
+      {steps.some((step) => step.restarts) &&
+        (isNarrow ? (
+          <p className="mb-4 text-small">The counts are replays that kept everything before that step and redid the rest.</p>
+        ) : (
+          <p className="mb-4 flex max-w-[65ch] flex-wrap items-center gap-x-1.5 text-small">
+            Each square is one replay that kept everything before that step and redid the rest:
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-2.5 w-2 bg-flare" />
+              failed,
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-2.5 w-2 bg-moss" />
+              worked.
+            </span>
+          </p>
+        ))}
       <div className="flex" style={{ height }}>
         <svg width={width} height={height} aria-hidden="true" className="shrink-0 overflow-visible">
           <defs>
@@ -185,7 +202,8 @@ export const DepthChart: React.FC<DepthChartProps> = ({ version, selectedId, isD
                       </span>
                     </span>
                     <span className="mt-0.5 flex min-w-0 items-center gap-2 text-small">
-                      {!isOrigin && <ToneMark tone={step.tone} />}
+                      {!isOrigin && !(cause && step.tone === 'unchecked') && <ToneMark tone={step.tone} />}
+                      {step.restarts && !isNarrow && <Restarts restarts={step.restarts} className={isOrigin || isSelected ? 'p-[3px]' : ''} />}
                       <span className={`truncate ${isOrigin || isSelected ? 'font-semibold' : TONE_TEXT[step.tone]}`}>
                         {noteFor(step, version)}
                         {isRewound && ', input edited'}

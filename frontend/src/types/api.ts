@@ -121,6 +121,8 @@ export interface RootCauseAttribution {
   blocked_by: string | null;
   /** Chance of being the cause, per step. */
   belief: Record<string, number>;
+  /** Replays that restarted at each step: how many failed, and how many there were. Missing in older causes. */
+  restarts?: Record<string, [number, number]>;
   path: string[];
   explanation: string;
 }

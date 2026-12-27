@@ -95,6 +95,9 @@ def test_a_proven_cause_is_reported_with_its_evidence(client, backend):
     assert body["fail_rate_redone"] < body["fail_rate_kept"]
     assert body["replays"] == cause.replays
     assert set(body["belief"]) == set(ids)
+    failed, tried = body["restarts"][ids[1]]
+    assert failed / tried < 0.5  # the search and the proof both redid this step
+    assert sum(tried for _, tried in body["restarts"].values()) <= cause.replays
 
 
 def test_worker_runs_what_the_ui_asks_for(agent, client, backend):

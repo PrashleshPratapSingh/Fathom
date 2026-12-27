@@ -15,6 +15,8 @@ export interface Step {
   tone: Tone;
   /** `origin`: the cause that replays found, or else the first step that did not pass. `after`: did not pass, downstream of it. */
   role: 'origin' | 'after' | null;
+  /** How replays that restarted at this step ended, if there were any. */
+  restarts: { failed: number; tried: number } | null;
 }
 
 export type Timing = 'measured' | 'stacked' | 'none';
@@ -240,6 +242,7 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
       lane,
       tone: toneOf(span),
       role: null,
+      restarts: null,
     };
   });
 
@@ -258,6 +261,10 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
   };
 
   const cause = draft.id === 'original' && dag.root_cause?.method === 'replay' ? dag.root_cause : null;
+  for (const step of cause ? steps : []) {
+    const [failed, tried] = cause!.restarts?.[step.span.id] ?? [0, 0];
+    if (tried) step.restarts = { failed, tried };
+  }
   const attributed = stepById.get(dag.root_cause?.span_id ?? '');
   const firstBad = attributed && isBad(attributed.tone) ? attributed : steps.find((s) => isBad(s.tone) && !hasBadBefore(s.span.id));
   const origin = (cause ? attributed : firstBad) ?? null;
@@ -307,8 +314,13 @@ export function noteFor(step: Step, { origin, cause }: Version): string {
   if (step.role === 'origin' && cause) return cause.proven ? 'Decided the failure' : 'Most likely cause, not proven';
   if (step.role === 'origin') return step.tone === 'failure' ? 'Went wrong here first' : 'First warning';
   if (step.role === 'after') return `${TONE_LABEL[step.tone]}, after step ${origin!.number}`;
+  // Once replays have looked for the cause, what they showed matters more than checks that nobody asked for.
+  if (cause && step.tone === 'unchecked') return step.restarts ? `Failed ${step.restarts.failed} of ${step.restarts.tried}` : 'No replay started here';
   return TONE_LABEL[step.tone];
 }
+
+/** A guilty step that still fails this often once it is redone hints at a second one. Same limit as in the SDK. */
+const STILL_FAILS = 0.3;
 
 /** The answer to "what happened in this run?", in one line and one follow-up. */
 export function describeVersion(
@@ -325,7 +337,11 @@ export function describeVersion(
     if (origin && cause.proven) {
       return {
         headline: `Step\u00a0${origin.number}, ${nameOf(origin.span)}, decided this failure`,
-        detail: `Proven by running the agent again ${plural(cause.replays, 'time')}.`,
+        detail:
+          `Proven by running the agent again ${plural(cause.replays, 'time')}.` +
+          (origin.number > 1 && (cause.fail_rate_redone ?? 0) >= STILL_FAILS
+            ? ` With step ${origin.number} redone, the run still failed ${asPercent(cause.fail_rate_redone!)} of the time, so an earlier step may matter too.`
+            : ''),
       };
     }
     if (origin) {

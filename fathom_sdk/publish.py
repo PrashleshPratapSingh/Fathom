@@ -67,6 +67,7 @@ def publish_cause(client: FathomClient, recording: Recording, cause: Cause):
             "replays": cause.replays,
             "blocked_by": cause.blocked_by,
             "explanation": cause.explanation,
+            "restarts": {str(recording.steps[i].span_id): counts for i, counts in cause.restarts.items()},
             "belief": {str(recording.steps[i].span_id): p for i, p in cause.belief.items() if i is not None},
         },
     )
