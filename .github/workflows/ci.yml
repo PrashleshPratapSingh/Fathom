@@ -103,6 +103,26 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  javascript:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: js/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - uses: actions/setup-node@v4 # the built package must work on the oldest version it promises
+        with:
+          node-version: 20
+      - run: node -e "import('./dist/index.js').then(async ({ record, trace }) => { const r = await record(async () => trace(async () => 1)()); if ((await r.replay()).result !== 1) process.exit(1) })"
+
   image:
     runs-on: ubuntu-latest
     steps:

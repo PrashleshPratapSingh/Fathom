@@ -1,0 +1,22 @@
+{
+  "name": "fathom-replay",
+  "version": "0.3.0",
+  "description": "Find the step that made an AI agent fail, by running it again, and prove it.",
+  "type": "module",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/abhishektiwari8626-ctrl/Fathom.git", "directory": "js" },
+  "engines": { "node": ">=20" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "ai": "^6.0.0",
+    "typescript": "^5.9.0"
+  }
+}

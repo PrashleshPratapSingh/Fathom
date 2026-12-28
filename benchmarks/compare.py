@@ -159,6 +159,22 @@ def screen_and_bisect(world, rng):
     return Answer(world.models[best] if jump >= 0.25 else None)
 
 
+def causal_agent_replay(each: int):
+    """The contrastive method of Causal Agent Replay (arXiv 2606.08275), version 0.2.0, with K = `each`.
+
+    It replays from every step K times and names the last step from which the run recovers. "Recovers" means that a
+    95% bootstrap interval of the share of failures lies below 1, the outcome of the recorded run. In their code
+    (commit db90fa2) that takes 4 good outcomes, for K = 8, 16 and 32 alike.
+    """
+    enough = 4
+
+    def method(world, rng):
+        recovers = [step for step in world.models if sum(not world.fails(step) for _ in range(each)) >= enough]
+        return Answer(recovers[-1] if recovers else None)
+
+    return method
+
+
 def fathom(use_judge: bool):
     def method(world, rng):
         votes = world.judge.total()
@@ -202,6 +218,8 @@ METHODS: dict[str, Callable[[World, random.Random], Answer]] = {
     "test every step, 8 replays": every_step(8),
     "test every step, 8 replays, may say none": every_step(8, must_be_significant=True),
     "screen, bisect, confirm": screen_and_bisect,
+    "Causal Agent Replay, K = 16": causal_agent_replay(16),
+    "Causal Agent Replay, K = 8": causal_agent_replay(8),
     "Fathom": fathom(False),
     "Fathom with judge hints": fathom(True),
 }
