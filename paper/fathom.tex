@@ -17,12 +17,12 @@ that a single cheap number limits how often that can be true. Let $R$ be the cha
 Then at most a share $(1-R)/\delta$ of the failures contains a step that raised the chance of failure by $\delta$ or more, for any agent and any mix of
 tasks, and this cannot be improved. The proof uses only that the chance of failure along a run is a martingale. The same argument shows that the average
 blame of a kind of step equals its share of variance, which makes it possible to survey many failures with one replay per step. On 220 unselected runs of a
-small model, $R$ is 90\%, so at most 19\% of the failures can have a step with effect one half; measuring every step finds 13\%.
+small model, $R$ is 90\%, so at most 19\% of the failures can have a step with effect one half; measuring every step finds 13\%. A model of twice the size gives the same $R$ on the same tasks.
 Published pass rates put the ceiling at 25\% for the median agent in the hardest domain of $\tau^2$-bench, while in easier domains they
 leave room for a decisive step in every failure. For the failures where a step \emph{is} to blame, we present Fathom, an open-source debugger that
-searches over replays of the agent, may answer ``no single step'', and then tests its answer on fresh replays with an exact test, so that a step
+searches over replays of the agent, may answer ``no single step'', and then tests its answer on fresh replays with a test that may stop at any time, so that a step
 without effect is called proven at most 5\% of the time even when the search model is wrong. On 40 failed runs of a small agent, half of them with a planted mistake, it finds the decisive step in 94\% of
-searches with half the replays of a screen-and-bisect schedule.
+searches with fewer than half the replays of a screen-and-bisect schedule or of Causal Agent Replay.
 \end{abstract}
 
 \section{Introduction}
@@ -211,53 +211,57 @@ too high if anything: with few replays per step, chance pushes some effects over
 
 No kind of step was significant in the survey. That is what small blame looks like: here all steps together share 10\%, so $1-R$ leaves little to find.
 
+\paragraph{A larger model.} Does a model of twice the size repeat itself less? We gave the first 53 tasks of the quick game to Qwen3-8B as well, again with ten replays per model call. (We had planned 60, and stopped when the time was up.)
+It failed 42 of them, Qwen3-4B 37. Its failed runs failed again in 90\% (85--95) of the replays from the start, those of the smaller model in 89\% (82--95).
+The ceiling is 20\% against 22\%, and the measured share of failures with a decisive step is 7\% (0--16) against 16\% (5--30). On this task, then, the larger model repeats its mistakes as faithfully as the smaller one. Two sizes of one family on one task do not show a trend.
+
 
 \section{Search}\label{sec:search}
 
-Hypothesis $H_k$ says that step $k$ alone decides: $f(j)=a$ for $j\le k$ and $f(j)=b$ for $j>k$. Hypothesis $H_\varnothing$
-says that $f$ is constant. Both rates are unknown, with priors $a\sim\mathrm{Beta}(1,2)$ and $b\sim\mathrm{Beta}(9,1)$: a redo
-must have some chance to help, and after the decisive step failure is expected but not certain. The hypotheses $H_k$ together get prior
+A single jump is too simple a picture of $f$: in real runs a second step often matters as well, later luck saves some runs, and $f$ can also fall. We therefore
+treat $f$ as a hidden Markov chain on eleven levels between $0.02$ and $0.98$. It is read from the end, where everything is kept and $f(n)=1$, back to the first step.
+At each step $f$ stays where it is, drifts by less than $0.3$ (with probability $0.02$), or, rarely, jumps by $0.3$ or more. A jump up may start at any lower level, more often at a low one;
+a jump down is about seven times less likely than one up, because bad luck is what failed runs have in common. Replays are coin flips from $f(j)$, so forward and backward passes give the
+exact posterior of the whole curve.
+
+Hypothesis $H_k$ says that the last jump is at step $k$, and $H_\varnothing$ that there is none. An earlier jump is allowed under $H_k$, at about a third of the usual rate. The hypotheses $H_k$ together get prior
 probability $\pi$, by default $0.5$, or the ceiling of Theorem~\ref{thm:law} when a survey has measured $R$. We split it evenly over the steps, or half evenly and half by an LLM judge's votes, so that a wrong judge costs
 replays but cannot exclude a step.
 
-Let $s_i,u_i$ count the failures and successes of replays from step $i$. With $A=(\sum_{i\le k}s_i,\sum_{i\le k}u_i)$ and
-$B$ the same sums over $i>k$,
-\[
-P(H_k\mid\text{data})\;\propto\;P(H_k)\,
-\frac{\mathrm{B}(1+A_1,\,2+A_2)}{\mathrm{B}(1,2)}\cdot\frac{\mathrm{B}(9+B_1,\,1+B_2)}{\mathrm{B}(9,1)} .
-\]
 The next replay starts at the step $j$ that maximises $I_j/c_j$. Here $c_j$ is the number of model calls that a replay from
-$j$ makes, plus one, and $I_j$ is the mutual information between the hypothesis and the outcome, computed with
-the two rates at their posterior means. One pass over the steps computes $I_j$ for all $j$. The search stops
-when one hypothesis reaches probability $0.95$ or when the budget is spent, less a reserve for the proof.
+$j$ makes, plus one, and $I_j$ is the mutual information between the hypothesis and the outcome. The search stops
+when one hypothesis reaches probability $0.95$ or when the budget is spent, less a reserve for the proof. In a long run, neighbouring steps are treated as one block and a block is cut in two once it holds a tenth of the
+probability, so the work grows slowly with the length of the run.
 
 For $H_\varnothing$ there is a second condition. Suppose $\pi=0.16$. Then ``95\% sure that there is no such step'' is nearly true before the first
 replay, and a search that stops there would be right in 95\% of these answers and still miss a large part of the few steps that decide. So the
-search answers ``none'' only if the replays alone, without the prior, also favour it over the steps by $20$ to $1$. A low $\pi$ then makes it harder to name a step, as
+search answers ``none'' only if the replays alone, without the prior, also speak against the steps, by $100$ to $1$ for $\pi=0.5$ and by $20$ to $1$ at the least. A low $\pi$ then makes it harder to name a step, as
 it should, but not easier to overlook one.
 
-With known, symmetric noise this would be probabilistic bisection~\cite{horstein,pba,noisy}. Here the noise is unknown
+The same chain, with several jumps expected, answers a second question. When no single step decides, the posterior mean of $f(k+1)-f(k)$ shares the blame out among the
+steps, and by construction the shares and the starting value $f(0)$ add up to one. This is an estimate without a proof.
+
+With known, symmetric noise and a single jump this would be probabilistic bisection~\cite{horstein,pba,noisy}. Here the noise is unknown
 and differs between the two sides, and one side may be free of noise.
 
 \section{Proof}\label{sec:proof}
 
-The posterior is only as good as the model behind it, and a single jump is often wrong for real agents. So a step is
-reported as \emph{proven} only after a second stage that does not use the posterior. For the candidate $k$, Fathom runs $m$ fresh
-replays from $k$ and $m$ from $k+1$ and applies Fisher's exact test, one-sided, at level $\alpha_1=0.04$. The search data
-choose $m$ for 90\% power at the estimated rates, within the budget. If the test does not reject, its replays are handed to the
-search, which goes on, and its new candidate gets a second test on fresh replays at level $\alpha_2=0.01$, if the budget allows
-one that could reject. There is no third.
+The posterior is only as good as the model behind it. So a step is
+reported as \emph{proven} only after a second stage that does not use the posterior. For the candidate $k$, Fathom runs fresh replays in pairs, one from $k$ with outcome $U_i$
+and one from $k+1$ with outcome $V_i$ ($1$ for a failure). Before each pair it holds a guess $a<b$ of the two rates, made from the pairs before it, and with $e=(a+b)/2$ it updates
+\[
+M_i=M_{i-1}\cdot\frac{a^{U_i}(1-a)^{1-U_i}}{e^{U_i}(1-e)^{1-U_i}}\cdot\frac{b^{V_i}(1-b)^{1-V_i}}{e^{V_i}(1-e)^{1-V_i}},\qquad M_0=1 .
+\]
+If the guess has $a\ge b$, it does not bet, $M_i=M_{i-1}$. The step is proven once $M_i\ge1/\alpha$. This is testing by betting~\cite{betting,safetesting}: the test may be looked at after every pair and stopped at any time, so an obvious
+case takes few pairs and no sample size has to be planned. There are at most two such tests, with $\alpha_1=0.04$ and $\alpha_2=0.01$. Between them the replays of the first are handed to the search, which goes on.
 
 \begin{proposition}
-Suppose the replays of each test are independent of each other and of everything before them, given its $k$ and $m$. Then Fathom
+Suppose the replays of each pair are independent of each other and of everything before them, given $k$. Then Fathom
 reports a step with $f(k+1)\le f(k)$ as proven with probability at most $\alpha_1+\alpha_2=0.05$.
 \end{proposition}
 \begin{proof}
-Take one test and condition on everything seen before it. Then $k$ and $m$ are fixed and the two groups are independent samples from
-$\mathrm{Bernoulli}(f(k))$ and $\mathrm{Bernoulli}(f(k+1))$. For equal rates, the one-sided exact test rejects with probability at
-most its level, given the total number of failures, hence also without that condition. The rejection region is increasing in the failures
-after $k$ and decreasing in those from $k$, so a rate $f(k+1)<f(k)$ makes rejection no more likely. Average over what was seen
-before, and add the two levels.
+Take one test, condition on everything before the pair, and write $u=f(k)-e$, $v=f(k+1)-e$ and $c=(b-a)/(2e(1-e))$. The expected first factor is $1-cu$, the second $1+cv$. Both are nonnegative and $v\le u$, so their product is at most
+$(1-cu)(1+cu)\le1$. Hence $M$ is a nonnegative supermartingale with $M_0=1$, and by Ville's inequality it ever reaches $1/\alpha$ with probability at most $\alpha$. Add the two levels.
 \end{proof}
 
 The proposition needs every proof replay to finish. A replay that is stopped at a write (Section~\ref{sec:replay}) has no
@@ -266,11 +270,12 @@ one proof replay is stopped, Fathom proves nothing and asks for a stand-in for t
 
 The guarantee is about a step with \emph{no} effect. A proven step may still be one of several that matter. If redoing it leaves a failure rate of $0.3$ or
 more, Fathom says so and can search the steps before it alone. Among our 40 real failures, two have two decisive steps. When the first answer is followed by such
-a second search, both steps are proven in 80 and in 67 of 100 tries, with 141 and 116 replays in all.
+a second search, both steps are proven in 93\% and 77\% of the searches, with 105 and 120 replays in all.
 
 \paragraph{Fixes.} Given a change to one step or a new version of the agent's code, Fathom runs the case $m$ times without
-and $m$ times with it and applies the same test. This addresses the mistakes that no redo can cure. The guarantee holds for
-one comparison. Whoever tries several fixes and keeps the best needs a fresh comparison for it.
+and $m$ times with it and applies Fisher's exact test, one-sided. This addresses the mistakes that no redo can cure. The guarantee holds for
+one comparison. Whoever tries several fixes and keeps the best needs a fresh comparison for it. Fathom does this itself when it lets a language model propose rules for the prompt of the guilty step:
+each rule is tried on a few replays, and only the best one goes into a test by betting on fresh ones.
 
 \section{Replay}\label{sec:replay}
 
@@ -311,22 +316,21 @@ $b$: when only later steps are.}\label{tab:sim}
 \toprule
 & \multicolumn{2}{c}{Binary search} & \multicolumn{2}{c}{Every step} & \multicolumn{2}{c}{Screen, bisect} & \multicolumn{2}{c}{Fathom}\\
 \midrule
-One step, $a=.05$, $b=1$ & 100\% & 35 & 100\% & 160 & 100\% & 122 & 100\% & 29\\
-One step, $a=.5$, $b=1$ & 99\% & 35 & 52\% & 160 & 81\% & 139 & 99\% & 76\\
-One step, $a=.8$, $b=1$ & 66\% & 35 & 4\% & 160 & 12\% & 100 & 29\% & 77\\
-One step, $a=.05$, $b=.8$ & 6\% & 38 & 92\% & 160 & 99\% & 149 & 98\% & 49\\
-Three steps, $.1,.4,.7,1$ & 87\% & 35 & 40\% & 160 & 81\% & 174 & 82\% & 94\\
-No step, always repeated & 0\% & 32 & 100\% & 160 & 100\% & 56 & 100\% & 10\\
+One step, $a=.05$, $b=1$ & 100\% & 35 & 100\% & 160 & 100\% & 122 & 100\% & 19\\
+One step, $a=.5$, $b=1$ & 99\% & 35 & 52\% & 160 & 81\% & 139 & 96\% & 63\\
+One step, $a=.8$, $b=1$ & 66\% & 35 & 4\% & 160 & 12\% & 100 & 0\% & 63\\
+One step, $a=.05$, $b=.8$ & 6\% & 38 & 92\% & 160 & 99\% & 149 & 99\% & 54\\
+Three steps, $.1,.4,.7,1$ & 87\% & 35 & 40\% & 160 & 81\% & 174 & 80\% & 93\\
+No step, always repeated & 0\% & 32 & 100\% & 160 & 100\% & 56 & 100\% & 12\\
 \bottomrule
 \end{tabular}
 \end{table}
 
 Table~\ref{tab:sim} shows three things. First, when a step clearly decides, all methods find it and Fathom needs the fewest replays.
 Second, simple binary search is a strong baseline as long as nothing can save the run after the decisive step, and
-collapses when later luck exists (6\%). It also blames a step when the agent simply repeats its mistake. Third, Fathom is not better when a redo
-rarely helps, where binary search is right more often, nor when three steps share the damage, where all three search methods perform alike.
-In those cases its proof stage mostly withholds the word: it called 2\% and 32\% of the answers proven. The weak steps are the price of
-starting with $\pi=0.5$: with $\pi=0.9$ the search found 49\% of them, but needed 45 replays instead of 10 to see that a mistake is always repeated. Across all
+collapses when later luck exists (6\%). It also blames a step when the agent simply repeats its mistake. Third, Fathom never finds a step whose redo
+rarely helps, where binary search is right in 66\%, and it is not better when three steps share the damage, where all three search methods perform alike and it called 21\% of its answers proven.
+The weak steps are the price of asking for strong evidence before a step is named: an earlier version of the search, which asked for less, found 29\% of them, but named a step in 10\% of the searches of Section~\ref{sec:real} where there was none. Across all
 shapes, fewer than 1\% of searches ended in a proof for a step without effect.
 
 \section{Failures of a real model}\label{sec:real}
@@ -356,20 +360,23 @@ LLM judge & 33\% (11--56) & 0\% & 0 & 0\\
 Binary search & 95\% (84--100) & 0\% & 24 & 112\\
 Every step & 94\% (86--100) & 98\% (96--100) & 70 & 310\\
 Screen, bisect & 97\% (92--100) & 97\% (93--100) & 67 & 304\\
-Fathom & 94\% (84--100) & 89\% (78--99) & 35 & 131\\
+Causal Agent Replay, $K=8$ & 93\% (80--100) & 94\% (87--100) & 70 & 310\\
+Causal Agent Replay, $K=16$ & 94\% (83--100) & 79\% (62--94) & 140 & 621\\
+Fathom & 94\% (84--100) & 99\% (98--100) & 29 & 133\\
 \bottomrule
 \end{tabular}
 \end{table}
 
 Table~\ref{tab:real} confirms part of the simulation. Methods that replay find the decisive step in about 95\% of searches; the judge, which is the same small model
-reading the run, finds it in 33\%. When there is a decisive step, Fathom needs 34 replays and the screen-and-bisect schedule 96.
-When there is none, it needs 23 and the schedule 31, but Fathom is \emph{less accurate}: in 10\% of these searches it still names a
-step, where the schedule does so in 2\%. Nearly all of those answers are reported as not proven. Fathom proved a step in nearly every search with a
-decisive step, and in 0.4\% of those with no single step. No proof fell on a step whose measured effect was zero or less.
+reading the run, finds it in 33\%. The methods that may say ``no single step'' are equally accurate within the intervals; they differ in cost. When there is a decisive step, Fathom needs 24 replays, the screen-and-bisect schedule 97 and
+Causal Agent Replay with $K=8$ 72. When there is none, they need 24, 31 and 69. The contrastive rule of Causal Agent Replay replays from every step $K$ times and names the last step from which the run recovers, where recovering means that a bootstrap interval of the failure share lies below one.
+In their code (version 0.2.0) that takes four good outcomes for $K=8$ and $K=16$ alike, so more replays make it name steps with smaller effects: with $K=16$ it names a step in 21\% of the searches without one. Fathom proved a step in 99\% of the searches with a
+decisive step, and in none of those with no single step. No proof fell on a step whose measured effect was zero or less.
 
-\paragraph{What the law adds.} The natural failures repeat 92\% of the time, so at most 16\% of them can have a decisive step. With that number as $\pi$, Fathom names a step
-in 7\% of the searches without one, at the same cost, and finds the decisive ones as often as before. With $\pi=0.9$, as in an earlier version of this work, it named one in 18\% and
-spent 58 replays on these runs instead of 23.
+An earlier version of our search named a step in 10\% of the searches without one. We changed it on simulated runs until it asked for stronger evidence, and then repeated this table. The runs themselves were known to us by then.
+
+\paragraph{What the law adds.} The natural failures repeat 92\% of the time, so at most 16\% of them can have a decisive step. With that number as $\pi$, Fathom needs 12 replays instead of 24 to answer ``no single step'' on the runs without one, never names a step there, and finds the decisive ones as often as before, at the same cost. A wrong belief costs little: with $\pi=0.9$ it
+spends 31 replays on the runs without a decisive step and names one in 3\% of the searches.
 
 \paragraph{A fix that was none.} In the first two natural failures the model settled its questions one way and then calculated the other way,
 in the shape of the example formula in its prompt. We replaced the example and ran every other case ten times with the old and ten times with the new prompt.
@@ -381,11 +388,15 @@ and proved the planted step in all four planted ones, with 27 to 49 replays. For
 and named a step without a proof once, after 80 and 100 replays.
 
 
-\paragraph{How far an answer can be trusted.} The settings of the search were chosen on simulated runs. We then asked three questions of every answer on the 150 unselected failures, in
-3{,}000 searches. When Fathom says ``proven'', the step had a measured effect of at least $0.2$ in 99.7\% of the cases. When every effect is below $0.2$, it answers ``no single step'' in 99.5\%. The average search used 24 replays. How often it names a step with effect $0.5$ or more, where there is one, depends on how well we know the right answer: in 98\% of searches on the 9 such runs with ten measured
-replays per step, and in 69\% on the 11 with four, where a measured effect of $0.5$ is often noise. We split the runs in this way after seeing where the misses were. Asking for 99\% confidence and allowing 200 replays gives 99.8\%, 97.8\%, 96\% and 70\%, for 57 replays. So a proof can be relied
-on, and a missing answer less so. We added ``names one of them'' after seeing that two of the 40 stored failures have two decisive steps; the stricter measure in Table~\ref{tab:real}
-counts the largest only.
+\paragraph{How far an answer can be trusted.} We asked three questions of every answer on the 150 unselected failures, in
+3{,}000 searches. When Fathom says ``proven'', the step had a measured effect of at least $0.2$ in all 347 cases. When every effect is below $0.2$, it always answered ``no single step''. The average search used 21 replays. How often it names a step
+with effect $0.5$ or more, where there is one, depends on how well we know the right answer: in 98\% of searches on the 9 such runs with ten measured
+replays per step, and in 72\% on the 11 with four, where a measured effect of $0.5$ is often noise. We split the runs in this way after seeing where the misses were. Asking for 99\% confidence and allowing 200 replays gives 100\% and 84\%, for 61 replays. So a proof can be relied
+on, and a missing answer less so.
+
+These runs are not a clean test. The settings of the search were chosen on simulated runs, but we looked at these failures to see where an earlier version went wrong, and then changed the search. The clean test is the 42 failures of Qwen3-8B
+from Section~\ref{sec:natural}, which were collected after the search was finished. There all 93 proofs were right, ``no single step'' was right in every search, and a decisive step was named in 92\% of the searches, on the only three runs that have one.
+Two of the 40 stored failures have two decisive steps; Table~\ref{tab:real} counts the largest only. Counting either, Fathom names one in 99\%.
 
 \section{Related work}\label{sec:related}
 
@@ -394,8 +405,9 @@ trace against labels. Both take a decisive step as given; Who\&When picks the ea
 text runs, and its accuracy falls to about a half on long ones. Raj et al.~\cite{searchproblem} improve a judge by letting it search. Shen et al.~\cite{prefix} find that for 66\% of judge labels the
 agent's chance of success does not fall at the labelled step.
 
-\paragraph{Intervening.} Causal Agent Replay~\cite{car} resamples each step with confidence intervals and splits credit with
-Shapley values, validated on synthetic models. DoVer~\cite{dover} and REFLECT~\cite{reflect} let an LLM propose a cause and an edit
+\paragraph{Intervening.} Causal Agent Replay~\cite{car} resamples every step a fixed number of times, gives confidence intervals, and can split credit with
+Shapley values; it was validated on synthetic models. We run its rule for a single step on our failures in Sections~\ref{sec:sim} and~\ref{sec:real}. Its Shapley values need replays in which
+arbitrary subsets of steps are held, which our stored replays cannot answer, so we do not compare those. AgentStepper~\cite{agentstepper} lets a developer step through a coding agent and edit it by hand. DoVer~\cite{dover} and REFLECT~\cite{reflect} let an LLM propose a cause and an edit
 and check them by replay. The authors of DoVer also call blaming a single step often ill-posed, because different changes can repair the same run. The law says how often. CreditBench~\cite{creditbench} and prefix values~\cite{prefix} measure whole curves to evaluate judges.
 Closest to our search, the latter also bisects and also uses Fisher's test, between neighbouring points of the curve. We differ in
 goal and cost: we do not estimate the curve, we model ``no single step'', we weigh information against the cost of a replay, and
@@ -424,8 +436,8 @@ Liang~\cite{whom} show that repairs should be verified with the agent that will 
 
 Fathom needs an agent that can be run again and an outcome that code can judge. Its search assumes one decisive step; the
 proof does not. A second one is found only if the user follows the hint and searches again. The cause is relative to the agent's own
-behaviour: a different model could fail elsewhere. All runs of our own come from one small model, and the judge we compare with is that same small model; larger models may
-repeat themselves less and judge better. For larger models we only have the published pass rates, which give the limit but not how much of it is used.
+behaviour: a different model could fail elsewhere. All runs of our own come from two small models of one family, and the judge we compare with is the smaller of them; large models may
+repeat themselves less and judge better. For those we only have the published pass rates, which give the limit but not how much of it is used.
 
 The laws of Section~\ref{sec:law} need replays that follow the process that made the recording: the same model, prompt, tools and
 data, and failures that were not selected by their cause. A survey reports its own violation in part: a kind of step with clearly \emph{negative} blame means that one of
@@ -461,6 +473,9 @@ these does not hold. The laws bound steps with a large effect. A failure can als
 \bibitem{difficulty} M. EsfandyariDoulabi et al. Disentangling Task Difficulty from Run-Level Failure in Agent Failure Prediction. arXiv:2610.05572, 2026.
 \bibitem{process} X. Zhao et al. Failure is a Process: The Anatomy of CLI Coding Agent Trajectories. arXiv:2607.09510, 2026.
 \bibitem{variance} Y. Zhou, L. Y. Choi, J. Wen, W. Ye, J. Yao. How Much Can Repeated Running Buy? A Measured Variance Ceiling for LLM Code Evaluation. arXiv:2606.00920, 2026.
+\bibitem{betting} G. Shafer. Testing by Betting: A Strategy for Statistical and Scientific Communication. Journal of the Royal Statistical Society A, 2021.
+\bibitem{safetesting} P. Gr\"unwald, R. de Heide, W. Koolen. Safe Testing. arXiv:1906.07801, 2019.
+\bibitem{agentstepper} R. Hutter, M. Pradel. AgentStepper: Interactive Debugging of Software Development Agents. arXiv:2602.06593, 2026.
 \bibitem{resample} Z. Luan et al. Repair or Resample? Rethinking Failure Debugging in LLM Multi-Agent Systems. arXiv:2608.25920, 2026.
 \bibitem{structural} R. A. Naagarajan, S. Streif. Structural Baselines Matter for Agent Failure Detection and Attribution. arXiv:2610.16661, 2026.
 \bibitem{searchproblem} H. Raj et al. Root-Cause Attribution Is a Search Problem: Continual Search for Long-Horizon Agent Failures. arXiv:2609.13463, 2026.

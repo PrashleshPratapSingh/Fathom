@@ -11,9 +11,11 @@
 | test every step, 8 replays | 86% (73%–96%) | 93% (85%–100%) | 0% (0%–0%) | 0.46 (0.33–0.60) | 70 | 311 |
 | test every step, 8 replays, may say none | 84% (70%–95%) | 94% (86%–100%) | 98% (96%–100%) | 0.42 (0.29–0.57) | 70 | 310 |
 | screen, bisect, confirm | 85% (70%–96%) | 97% (92%–100%) | 97% (93%–100%) | 0.44 (0.31–0.58) | 67 | 304 |
-| Fathom | 81% (63%–95%) | 94% (84%–100%) | 89% (78%–99%) | 0.44 (0.31–0.58) | 35 | 131 |
-| Fathom with judge hints | 84% (69%–97%) | 94% (85%–100%) | 90% (79%–99%) | 0.45 (0.31–0.59) | 34 | 122 |
+| Causal Agent Replay, K = 16 | 81% (63%–96%) | 94% (83%–100%) | 79% (62%–94%) | 0.45 (0.32–0.59) | 140 | 621 |
+| Causal Agent Replay, K = 8 | 78% (60%–93%) | 93% (80%–100%) | 94% (87%–100%) | 0.43 (0.30–0.57) | 70 | 310 |
+| Fathom | 80% (62%–94%) | 94% (84%–100%) | 99% (98%–100%) | 0.44 (0.30–0.58) | 29 | 133 |
+| Fathom with judge hints | 82% (66%–96%) | 94% (85%–100%) | 99% (99%–100%) | 0.44 (0.31–0.58) | 29 | 127 |
 
 Fathom: a proof in 49% of searches, for a step without effect in 0.0%
 
-Fathom with judge hints: a proof in 50% of searches, for a step without effect in 0.0%
+Fathom with judge hints: a proof in 49% of searches, for a step without effect in 0.0%

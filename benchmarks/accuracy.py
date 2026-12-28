@@ -3,11 +3,13 @@
     python -m benchmarks.accuracy
 
 Fathom learns nothing from data, so there is no training set. But its settings were chosen, and a
-number is only fair on runs that had no part in the choice. So there are three groups:
+number is only fair on runs that had no part in the choice. So there are four groups:
 
 - made-up runs with a known answer. The settings were chosen on these.
 - the 40 stored runs of the refund agent, half of them with a planted mistake.
-- unselected runs of three agents. Nothing was planted, and nothing was tuned on them.
+- unselected runs of three agents. Nothing was planted, and nothing was tuned on them. But we looked at the answers on
+  them while we improved the search.
+- unselected runs of a larger model, Qwen3-8B. They were made after the search was finished.
 
 The right answer for a recorded run is itself measured, by replaying every step. With 4 replays a step, as in two of
 the three agents, an effect of 0.5 is often just noise, and "missing" it says little about the search. So the
@@ -30,7 +32,7 @@ from benchmarks.simulate import SHAPES
 from fathom_sdk.cause import find_cause_async
 
 SETTINGS = {"default": {}, "thorough": {"confidence": 0.99, "budget": 200}}
-GROUPS = ("made-up", "stored", "unselected", "unselected, 10 replays a step", "unselected, 4 replays a step")
+GROUPS = ("made-up", "stored", "unselected", "unselected, 10 replays a step", "unselected, 4 replays a step", "larger model, 10 replays a step")
 _CLOSE = 1e-9
 
 
@@ -38,7 +40,7 @@ def runs_of(group: str, each_shape: int = 60) -> list[dict]:
     if group == "made-up":
         rng = random.Random(0)
         return [make(20, rng) for make in SHAPES.values() for _ in range(each_shape)]
-    name = "runs.jsonl" if group == "stored" else "natural.jsonl"
+    name = "runs.jsonl" if group == "stored" else "natural_8b.jsonl" if group.startswith("larger model") else "natural.jsonl"
     rows = [json.loads(line) for line in (DATA / name).read_text(encoding="utf-8").splitlines()]
     if group == "stored":
         return rows

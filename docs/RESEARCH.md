@@ -40,22 +40,25 @@ One step after the other. Each step needs the one before it.
 | 3 | Ask when a guilty step can exist at all, and prove the limit | Done |
 | 4 | Test the limit on failures that nobody picked by hand | Done, on three set-ups of one small model |
 | 5 | Test it on data that other groups published | Done with pass rates of τ²-bench and with the numbers of two papers, marked ◆ below |
-| 6 | Repeat step 4 with larger models and a public benchmark | **Next.** Needs a paid model API or a larger graphics card |
-| 7 | Have the proof and the claim of novelty checked by a specialist | Open. This is the best thing to ask a professor for |
-| 8 | Finish [the paper](../paper/fathom.tex), then submit it to a workshop and to arXiv | Open. The draft exists |
+| 6 | Repeat step 4 with a model of twice the size, and compare with another tool that replays | Done. The larger model repeats its mistakes just as often: 90% against 89% |
+| 7 | Repeat step 4 with large hosted models and a public benchmark | **Next.** Needs a paid model API or a larger graphics card |
+| 8 | Have the proof and the claim of novelty checked by a specialist | Open. This is the best thing to ask a professor for |
+| 9 | Finish [the paper](../paper/fathom.tex), then submit it to a workshop and to arXiv | Open. The draft exists |
 
 ## About "99% accuracy"
 
 Fathom does not learn from data, so there is no training. Its settings were chosen on made-up runs and then tested on recorded ones, which
 is the same idea as separate training and test data. "Accuracy" is three different numbers, and only the first two can be pushed to 99%:
 
-- **When it says "proven", is it right?** 99.7% on 150 failures that nobody picked. This number matters most, because people act on it.
-- **When there is no guilty step, does it say so?** 99.5%.
+- **When it says "proven", is it right?** Yes, 347 of 347 times on 150 failures that nobody picked. This number matters most, because people act on it.
+- **When there is no guilty step, does it say so?** Yes, 100%.
 - **When there is a guilty step, does it name it?** 98% on runs where every step was measured ten times, but
-  only 9 such runs had a guilty step. On 11 more, measured four times, it is 69%, and there the right answer is itself uncertain. Better
+  only 9 such runs had a guilty step. On 11 more, measured four times, it is 72%, and there the right answer is itself uncertain. Better
   data has to settle this number. Until then, a claim of 99% here would not be true.
 
-On the 40 runs with 20 replays per step, half of them with a planted mistake, the same three numbers are 100%, 93% and 100%.
+On the 40 runs with 20 replays per step, half of them with a planted mistake, the same three numbers are 99.7%, 100% and 99%.
+We had looked at all of these runs while improving the search. The clean test is 42 failures of a larger model, collected afterwards: 100%, 100% and 92%,
+the last one on only 3 runs with a guilty step.
 All of them are in [benchmarks/results/accuracy.md](../benchmarks/results/accuracy.md).
 
 ## Papers
@@ -76,7 +79,7 @@ All of them are in [benchmarks/results/accuracy.md](../benchmarks/results/accura
 | [The Variance of Thought](https://arxiv.org/abs/2608.22467) | Closest mathematics. Limits how often one draw at one step changes the outcome. Never looks at failed runs only, which is what our limit is about |
 | [How Much Can Repeated Running Buy?](https://arxiv.org/abs/2606.00920) | Splits the variance of benchmark scores into tasks and luck |
 | [Disentangling Task Difficulty from Run-Level Failure](https://arxiv.org/abs/2610.05572) | In coding benchmarks only 22% to 41% of the tasks sometimes fail and sometimes succeed |
-| [Causal Agent Replay: Counterfactual Attribution for LLM-Agent Failures](https://arxiv.org/abs/2606.08275) | Resamples each step with confidence intervals |
+| [Causal Agent Replay: Counterfactual Attribution for LLM-Agent Failures](https://arxiv.org/abs/2606.08275) | Resamples each step with confidence intervals. We ran its published rule for a single step on our failures, see [the comparison](../benchmarks/results/real.md) |
 | [Attributing Agent Failures to Their History Needs an Executed Counterfactual](https://arxiv.org/abs/2611.05650) | Argues that blame needs a real rerun, not an opinion |
 | [ASSAY: Testing Harness Edits Where the Agent Fails](https://arxiv.org/abs/2612.17171) | Tests changes to an agent on paired continuations |
 | [Who&When Pro: Can LLMs Really Attribute Failures in AI Agents?](https://arxiv.org/abs/2607.09996) | The best LLM judge finds the step in 74% of text runs, and in only half of the long ones |
@@ -104,6 +107,8 @@ These still have to be read before the paper is submitted.
 [Skill or Luck?](https://arxiv.org/abs/2402.12874) ·
 [Confident and Wrong](https://arxiv.org/abs/2603.25764) ·
 [Failure is a Process](https://arxiv.org/abs/2607.09510) ·
+[AgentStepper](https://arxiv.org/abs/2602.06593) ·
+[Safe Testing](https://arxiv.org/abs/1906.07801) ·
 [AgentRx](https://arxiv.org/abs/2602.02475) ·
 [SIRCA](https://arxiv.org/abs/2611.38588) ·
 [EDGE](https://arxiv.org/abs/2609.01360) ·

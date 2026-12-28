@@ -40,9 +40,26 @@ On made-up agents with 40 failed runs each, a survey's 95% intervals held the tr
 | binary search, any success of 8 | 75% | 0% | 14 |
 | test every step, 8 replays, may say none | 76% | 100% | 34 |
 | screen, bisect, confirm | 79% | 99% | 25 |
-| Fathom, expecting a guilty step (0.9) | 88% | 95% | 52 |
-| Fathom, knowing nothing (0.5) | 80% | 98% | 24 |
-| Fathom, starting from the law | 78% | 98% | 24 |
+| Fathom, expecting a guilty step (0.9) | 88% | 99% | 24 |
+| Fathom, knowing nothing (0.5) | 78% | 100% | 21 |
+| Fathom, starting from the law | 77% | 100% | 15 |
+
+## The same tasks with a larger model
+
+0 of 53 runs of the larger model not restored exactly.
+
+| | quick_game, Qwen3-4B | quick_game, Qwen3-8B |
+|---|---|---|
+| Runs, one per task | 53 | 53 |
+| Failed | 37 | 42 |
+| Failure rate, counted | 70% (57%–83%) | 79% (68%–91%) |
+| Failure rate, foretold by replays from the start | 70% (59%–81%) | 74% (64%–84%) |
+| R: a failed run, started over, fails again | 89% (82%–95%) | 90% (85%–95%) |
+| R from all tasks, E[p²]/E[p] | 88% (82%–93%) | 90% (85%–94%) |
+| Total blame of all steps, 1 − R | 11% (5%–18%) | 10% (5%–16%) |
+| Total squared effect over all runs / failure rate | 10% (5%–16%) | 4% (2%–7%) |
+| Law: failures with a decisive step, at most | 22% (10%–36%) | 20% (10%–31%) |
+| Measured: failures with a decisive step | 16% (5%–30%) | 7% (0%–16%) |
 
 ## Published results of agents on frontier models (tau2-bench)
 

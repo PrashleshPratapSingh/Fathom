@@ -5,7 +5,9 @@
 Part 1 uses `data/natural.jsonl` (see `natural.py`): runs of a real model, each replayed from every
 model call. Both sides of every equation are estimated from different replays or different runs.
 
-Part 2 uses `data/tau2_pass_rates.json`: how often agents on frontier models succeed at the same
+Part 2 compares two models of different size on the same tasks (`data/natural_8b.jsonl` has the larger one).
+
+Part 3 uses `data/tau2_pass_rates.json`: how often agents on frontier models succeed at the same
 task once and twice, as published on the tau2-bench leaderboard. That is all the law needs.
 """
 
@@ -204,13 +206,25 @@ def compare_searches(rows, repeats: int = 20) -> list[dict]:
 COMPARED = ["binary search, any success of 8", "test every step, 8 replays, may say none", "screen, bisect, confirm"]
 
 
+def same_tasks(small: list[dict], large: list[dict]) -> list[dict]:
+    """The runs of both models on the tasks that both have done, named by model."""
+    tasks = {(row["setup"], row["seed"]) for row in small} & {(row["setup"], row["seed"]) for row in large}
+    return [
+        {**row, "setup": f"{row['setup']}, {model}"}
+        for model, rows in (("Qwen3-4B", small), ("Qwen3-8B", large))
+        for row in rows
+        if (row["setup"], row["seed"]) in tasks
+    ]
+
+
 # ── Report ──
 
 
-def report_natural(rows: list[dict]) -> str:
+def report_natural(rows: list[dict], together: bool = True) -> str:
     setups = sorted({row["setup"] for row in rows}, key=[row["setup"] for row in rows].index)
     results = {setup: check([row for row in rows if row["setup"] == setup]) for setup in setups}
-    results["all together"] = check(rows)
+    if together:
+        results["all together"] = check(rows)
 
     def cell(value):
         return f"{value[0]:.0%} ({value[1]:.0%}–{value[2]:.0%})"
@@ -262,7 +276,7 @@ def report_published(rows: list[dict]) -> str:
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    rows = [json.loads(line) for line in (DATA / "natural.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows, larger = ([json.loads(line) for line in (DATA / name).read_text(encoding="utf-8").splitlines()] for name in ("natural.jsonl", "natural_8b.jsonl"))
     published = json.loads((DATA / "tau2_pass_rates.json").read_text(encoding="utf-8"))
     print("## Unselected runs of a real model\n")
     print(f"{sum(not row['exact'] for row in rows)} of {len(rows)} runs not restored exactly. 95% intervals over tasks.\n")
@@ -276,6 +290,9 @@ def main():
     )
     print("\n## Searching the failed ones for a decisive step\n")
     print(report_searches(rows))
+    print("\n## The same tasks with a larger model\n")
+    print(f"{sum(not row['exact'] for row in larger)} of {len(larger)} runs of the larger model not restored exactly.\n")
+    print(report_natural(same_tasks(rows, larger), together=False))
     print("\n## Published results of agents on frontier models (tau2-bench)\n")
     print(f"Source: {published['source']}, commit {published['commit'][:7]}.\n")
     print(report_published(published["rows"]))

@@ -1,6 +1,7 @@
 """Compare ways to find the step that made an agent run fail.
 
     python -m benchmarks.compare benchmarks/data/runs.jsonl
+    python -m benchmarks.compare unselected --repeats 20
 
 `collect.py` measured, on a real model, how often each failed run fails again when it is redone
 from each step. Here every method gets to replay those runs: each replay it asks for is drawn
@@ -18,7 +19,8 @@ import json
 import random
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
@@ -228,10 +230,11 @@ METHODS: dict[str, Callable[[World, random.Random], Answer]] = {
 # ── Scores ──
 
 
-def summarize(rows: list[dict], repeats: int = 100, seed: int = 0) -> list[dict]:
+def summarize(rows: list[dict], repeats: int = 100, seed: int = 0, methods: Iterable[str] = METHODS) -> list[dict]:
     """One line per method, averaged over runs, each run searched `repeats` times."""
     lines = []
-    for name, method in METHODS.items():
+    for name in methods:
+        method = METHODS[name]
         scores = {key: [] for key in ("effect", "decisive", "planted", "no_cause", "proven", "false_proof")}
         replays, calls = [], []
         for number, row in enumerate(rows):
@@ -299,13 +302,21 @@ def as_markdown(lines: list[dict]) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("runs", type=Path)
+    parser.add_argument("runs", help="a file of collected runs, or a group of accuracy.py such as unselected or made-up")
     parser.add_argument("--repeats", type=int, default=100)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    rows = [json.loads(line) for line in args.runs.read_text(encoding="utf-8").splitlines()]
-    lines = summarize(rows, args.repeats)
-    print(f"{len(rows)} failed runs, {sum(not r['exact'] for r in rows)} not restored exactly\n")
+    if Path(args.runs).exists():
+        rows = [json.loads(line) for line in Path(args.runs).read_text(encoding="utf-8").splitlines()]
+    else:
+        from benchmarks.accuracy import runs_of
+
+        rows = runs_of(args.runs)
+    names = [name for name in METHODS if "judge" not in name.lower() or all(row.get("judge") for row in rows)]
+    with ProcessPoolExecutor(max_workers=6) as pool:
+        lines = [line for (line,) in pool.map(summarize, *zip(*((rows, args.repeats, 0, (name,)) for name in names)))]
+    exact = f", {sum(not row['exact'] for row in rows)} not restored exactly" if all("exact" in row for row in rows) else ""
+    print(f"{len(rows)} failed runs{exact}\n")
     print(as_markdown(lines))
     for line in lines:
         if line["method"].startswith("Fathom"):
