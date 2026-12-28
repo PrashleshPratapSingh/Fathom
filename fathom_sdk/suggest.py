@@ -1,0 +1,210 @@
+"""Let a model suggest how to fix a failure, and keep only what replays prove.
+
+    def ask(prompt):                      # any model you like, as a function from text to text
+        return client.responses.create(model="...", input=prompt).output_text
+
+    found = suggest_fix(recording, failed, cause, ask, goal="the refund must follow the policy")
+    print(found.explanation)              # Adding this rule at 'model' (steps[4]) ...
+    print(found.rule)
+
+The model sees the guilty step: what it was asked, what it answered, and an answer that turned out well if there is one.
+It proposes a few rules. Each is added to the prompt of that step and tried on a few replays, and the best one has to
+prove itself on fresh replays. A model is often convinced of rules that do nothing; those do not get through.
+"""
+
+import inspect
+import json
+import random
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from fathom_sdk.attempt import attempts
+from fathom_sdk.cause import Cause
+from fathom_sdk.replay import Change, Recording, Replay, ReplayError, Step, run_sync, why_stopped
+from fathom_sdk.search import Bet
+from fathom_sdk.serialize import to_jsonable
+from fathom_sdk.survey import MODEL_CALLS
+
+_ALPHA = 0.05
+_TRIES = 4  # replays per rule before one is chosen
+_MOST_PAIRS = 25
+_LONGEST = 6000  # characters of a prompt or an answer that are shown to the model
+
+_PROMPT = """An AI agent failed at a task. Replays showed that this step decided the failure.
+{goal}
+What the step was asked:
+<asked>
+{asked}
+</asked>
+
+What it answered, after which the run failed:
+<answer>
+{answer}
+</answer>
+{better}
+Suggest {count} different rules to add to the instructions of this step, so that it makes this kind of mistake less often.
+Each rule is one or two short sentences, says what to do, and holds for other cases of this task too. Never give away the
+answer to this case. Reply with a JSON list of {count} strings and nothing else."""
+
+
+@dataclass
+class Suggestion:
+    """The best rule that was found, and whether it helps."""
+
+    rule: str | None  # None if no rule did better than chance on the first tries
+    works: bool
+    explanation: str
+    step: Step
+    change: Change | None = None  # to try it yourself: recording.replay(step.index, change)
+    fail_rate_before: float | None = None
+    fail_rate_after: float | None = None
+    p_value: float | None = None
+    replays: int = 0
+    tried: dict[str, float] = field(default_factory=dict)  # every rule, and how often the run failed with it at first
+
+
+def suggest_fix(recording: Recording, failed: Callable[[Recording | Replay], bool], cause: Cause, ask: Callable[[str], str], **options) -> Suggestion:
+    """Find a rule that makes the recorded case fail less often. See `suggest_fix_async` for the options."""
+    return run_sync(suggest_fix_async(recording, failed, cause, ask, **options))
+
+
+async def suggest_fix_async(
+    recording: Recording,
+    failed: Callable[[Recording | Replay], bool],
+    cause: Cause,
+    ask: Callable[[str], str],
+    *,
+    goal: str = "",
+    rules: int = 4,
+    add_rule: Callable[[dict, str], dict] | None = None,
+    parallel: int = 1,
+    simulate: dict[str, Callable] | None = None,
+    seed: int | None = None,
+) -> Suggestion:
+    """Find a rule that makes the recorded case fail less often.
+
+    A rule without effect is said to work at most 5% of the time, however many rules were tried first.
+
+    Args:
+        recording: The failed run.
+        failed: Tells a bad outcome from a good one, as in `find_cause`.
+        cause: What `find_cause` said about it. If no single step is to blame, the rule goes to the first model call.
+        ask: Sends a text to a model and returns its answer. It may be async.
+        goal: What the agent should have done, in a sentence. Helps the model a lot.
+        rules: How many rules to try.
+        add_rule: Adds a rule to the input of the step, given that input and the rule, and returns the arguments that
+            change. Needed only if the step takes neither messages nor a text called prompt, instructions or system.
+        parallel: Replays to run at the same time.
+        simulate: Stand-ins for steps that write, by step name.
+        seed: Makes Python's `random` repeatable.
+    """
+    step = cause.step or next((step for step in recording.steps if step.kind in MODEL_CALLS and not step.has_children), None)
+    if step is None or step.kind not in MODEL_CALLS:
+        raise ReplayError("a rule can only be added to a model call, and this failure was not decided by one")
+    add_rule = add_rule or add_rule_to_prompt
+    add_rule(step.input, "")  # fail before anything is spent
+    seeds = random.Random(seed)
+
+    async def count(change, times):
+        starts = [(recording, step.index)] * times
+        runs = await attempts(starts, failed, change, parallel=parallel, simulate=simulate, seeds=seeds)
+        for run, outcome in runs:
+            if outcome is None:
+                raise ReplayError(why_stopped(run.stopped_at))
+        return runs
+
+    plain = await count(Change(), _TRIES)
+    better = next((run.calls[0].output for run, outcome in plain if not outcome and run.calls and run.calls[0].error is None), None)
+    base = sum(outcome for _, outcome in plain) / _TRIES
+    answer = ask(_prompt(step, better, goal, rules))
+    proposed = _rules(await answer if inspect.isawaitable(answer) else answer)[:rules]
+    if not proposed:
+        raise ValueError("the model did not answer with a JSON list of rules")
+
+    found = Suggestion(None, False, "", step, replays=_TRIES)
+    for rule in proposed:
+        outcomes = [outcome for _, outcome in await count(Change(input=add_rule(step.input, rule)), _TRIES)]
+        found.replays += _TRIES
+        found.tried[rule] = sum(outcomes) / _TRIES
+    rule = min(found.tried, key=found.tried.get)
+    where = f"'{step.name}' (steps[{step.index}])"
+    if found.tried[rule] >= max(base, 0.25):  # not even lucky
+        found.explanation = f"None of {len(proposed)} rules helped at {where} on the first tries. Look at what the step is given rather than at how it is told."
+        return found
+
+    found.rule, found.change = rule, Change(input=add_rule(step.input, rule))
+    bet, with_rule, without = Bet(0.2, 0.8), [], []  # four tries say too little to expect anything more precise
+    while len(without) < _MOST_PAIRS and bet.p_value > _ALPHA and not bet.is_hopeless:
+        pairs = min(_MOST_PAIRS - len(without), max(1, parallel // 2))
+        after = [outcome for _, outcome in await count(found.change, pairs)]
+        before = [outcome for _, outcome in await count(Change(), pairs)]
+        for pair in zip(after, before):
+            bet.add(*pair)
+        with_rule += after
+        without += before
+    found.replays += len(with_rule) + len(without)
+    found.p_value = bet.p_value
+    found.works = bet.p_value <= _ALPHA
+    if without:
+        found.fail_rate_before, found.fail_rate_after = sum(without) / len(without), sum(with_rule) / len(with_rule)
+        counted = f"Without it, the run failed {sum(without)} of {len(without)} times from there. With it, {sum(with_rule)} of {len(with_rule)} times. "
+    else:
+        counted = "It did no better than nothing on the first tries. "
+    found.explanation = f'Adding this rule at {where}: "{rule}" {counted}' + (
+        "So the rule works on this case. Put it into the agent's prompt, and check other cases with `fathom check`."
+        if found.works
+        else "That is not enough to say it helps."
+    )
+    return found
+
+
+def add_rule_to_prompt(asked: dict, rule: str) -> dict:
+    """The arguments of a model call that change when a rule is added: the system message, or a text with the instructions."""
+    for name in ("instructions", "system", "system_instructions", "system_prompt"):
+        if isinstance(asked.get(name), str):
+            return {name: f"{asked[name]}\n\n{rule}"}
+    for name, value in asked.items():
+        if isinstance(value, list) and value and all(isinstance(message, dict) and "role" in message for message in value):
+            first = value[0]
+            if first["role"] not in ("system", "developer"):
+                return {name: [{"role": "system", "content": rule}, *value]}
+            if isinstance(first.get("content"), list):
+                content = [*first["content"], {"type": "text", "text": rule}]
+            else:
+                content = f"{first.get('content') or ''}\n\n{rule}"
+            return {name: [{**first, "content": content}, *value[1:]]}
+    texts = [name for name, value in asked.items() if isinstance(value, str)]
+    if name := next((name for name in ("prompt", "input", "question") if name in texts), texts[0] if len(asked) == 1 and texts else None):
+        return {name: f"{asked[name]}\n\n{rule}"}
+    raise ValueError("this step takes no messages and no prompt; pass add_rule to say where a rule goes")
+
+
+def _prompt(step: Step, better, goal: str, count: int) -> str:
+    return _PROMPT.format(
+        goal=f"What the agent should do: {goal}\n" if goal else "",
+        asked=_shown(step.input),
+        answer=_shown(step.output) if step.error is None else f"It raised {type(step.error).__name__}: {step.error}",
+        better=f"\nWhat it answered on another try, after which the run went well:\n<better>\n{_shown(better)}\n</better>\n" if better is not None else "",
+        count=count,
+    )
+
+
+def _shown(value) -> str:
+    value = to_jsonable(value)
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
+    half = _LONGEST // 2
+    return text if len(text) <= _LONGEST else f"{text[:half]}\n[...]\n{text[-half:]}"
+
+
+def _rules(answer: str) -> list[str]:
+    """The list in the answer, also if the model wrote something around it."""
+    for start in (found.start() for found in re.finditer(r"\[", answer)):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(answer[start:])
+        except ValueError:
+            continue
+        rules = [rule.strip() for rule in value if isinstance(rule, str) and rule.strip()] if isinstance(value, list) else []
+        if rules:
+            return list(dict.fromkeys(rules))
+    return []
