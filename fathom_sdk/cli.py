@@ -84,7 +84,8 @@ def _checks_in(file: Path) -> dict[str, Check]:
             sys.path.insert(0, folder)
     spec = importlib.util.spec_from_file_location(file.stem, file)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Not exec_module: it may run an old compiled copy if the file changed twice within a second.
+    exec(compile(file.read_bytes(), str(file), "exec"), module.__dict__)
     checks = {name: value for name, value in vars(module).items() if isinstance(value, Check)}
     if not checks:
         raise ValueError(f"{file} defines no Check")

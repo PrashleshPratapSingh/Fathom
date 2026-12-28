@@ -1,7 +1,9 @@
 """A change that makes the agent worse is stopped, and an ordinary one is not."""
 
 import json
+import os
 import random
+import sys
 
 import pytest
 
@@ -53,6 +55,14 @@ def test_a_worse_agent_is_stopped_and_an_equal_one_is_not(project, tmp_path, cap
     assert main(["check", project(0.6)]) == 1
     page = (tmp_path / "summary.md").read_text()
     assert "The agent has become worse" in page and "| cases/a.json |" in page
+
+
+def test_the_file_is_read_anew_even_if_it_looks_unchanged(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    for chance in (0.1, 0.9):  # same length, same time: Python would run its compiled copy of the first one
+        os.utime(project(chance), (1_700_000_000, 1_700_000_000))
+        code = main(["check", str(tmp_path / "fathom_checks.py"), *(["--save"] if chance == 0.1 else [])])
+    assert code == 1
 
 
 def test_without_something_to_compare_with_it_says_what_to_do(project, capsys):
