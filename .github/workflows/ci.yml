@@ -30,6 +30,24 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -q
 
+  # Each framework in an environment of its own, because they disagree on versions of what they share.
+  frameworks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {install: openai-agents, test: test_openai_agents.py}
+          - {install: "smolagents[openai]", test: test_smolagents.py}
+          - {install: crewai, test: test_crewai.py}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pytest pytest-asyncio "${{ matrix.install }}"
+      - run: pytest -q tests/sdk/${{ matrix.test }}
+
   package:
     runs-on: ubuntu-latest
     steps:
