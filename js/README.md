@@ -4,7 +4,9 @@ Your AI agent failed. Fathom runs it again from different steps and tells you wh
 that is wrong at most 5% of the time. Node 20 or newer, no dependencies.
 
 ```bash
-npm install https://github.com/abhishektiwari8626-ctrl/Fathom/releases/download/v0.3.0/fathom-replay-0.3.0.tgz
+# from a copy of this repository, until the first release is out
+cd js && npm install && npm pack
+cd ../your-project && npm install ../Fathom/js/fathom-replay-0.3.0.tgz
 ```
 
 ```ts

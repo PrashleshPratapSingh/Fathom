@@ -16,7 +16,7 @@
 
 *A real run of an agent with 11 steps, with a mistake that we slipped into step 5. Each small ship is one real replay. Open
 `site/index.html` to steer the ship yourself, and to watch the search work on three recorded failures.
-[Watch the whole idea in one minute](https://github.com/abhishektiwari8626-ctrl/Fathom/releases/download/v0.3.0/fathom.mp4).*
+[Watch the whole idea in one minute](docs/fathom.mp4).*
 
 ```bash
 pip install git+https://github.com/abhishektiwari8626-ctrl/Fathom
@@ -275,7 +275,7 @@ refunds = Check(agent, failed=lambda run: run.result != "refunded", cases="cases
 the agent became worse. A change that makes no difference is stopped at most 5% of the time.
 
 ```yaml
-- uses: abhishektiwari8626-ctrl/Fathom@v0.3.0
+- uses: abhishektiwari8626-ctrl/Fathom@main
   with: { file: fathom_checks.py }
 ```
 
@@ -342,6 +342,11 @@ and measuring every step found one in 13%.
 **On a larger model.** We gave Qwen3-8B 53 of the same tasks. It failed 42, the smaller model 37. Started over, its failed runs
 failed again just as often: 90% against 89%. So here, too, most failures are not the fault of one step. Every number is in
 [laws.md](benchmarks/results/laws.md).
+
+**On agents that other people wrote.** We took two official examples, the airline agent of the OpenAI Agents SDK and the
+text-to-SQL agent of smolagents (with at most 8 steps instead of 20), and ran them on Qwen3-4B with tasks that we wrote. 11 of 17 runs failed. Fathom proved a step in 2 of them, and both made a
+difference again on new replays. In 8 it said "no single step", and new replays agreed in 7. In the last one it named a step without a
+proof. This is a small test that we stopped early: [the table](benchmarks/results/others.md).
 
 **Against other methods.** 40 failed runs of the refund agent: in 20 the model went wrong by itself, in 20 we planted one
 wrong reply. Every model step was replayed 20 times.
