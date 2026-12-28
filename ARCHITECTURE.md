@@ -42,7 +42,7 @@ process that owns the agent (`serve_replays`) takes it, runs it, and reports wha
 | `cause.py` | `find_cause`: search, then proof on fresh replays |
 | `blame.py` | `share_blame`: how much each step contributed when several did |
 | `fix.py` | `prove_fix` and `fail_rate` |
-| `suggest.py` | `suggest_fix`: a model proposes rules for the prompt of the guilty step, replays decide |
+| `suggest.py` | `suggest_fix`: a model proposes rules for the prompt of the guilty step or of the whole agent, replays decide |
 | `check.py` | `Check`: how often saved cases fail now, compared with a stored result |
 | `importer.py`, `otel.py` | Reads traces of Langfuse and OpenTelemetry into runs that can be shown, but not replayed |
 | `cli.py`, `demo.py` | The command `fathom` with `demo`, `import` and `check` |
@@ -101,7 +101,8 @@ A failure can have two decisive steps. If redoing the proven one still leaves 30
 
 ### Suggesting a fix
 
-`suggest_fix` shows a model the guilty step, its answer, and an answer that turned out well if a replay had one. The model proposes up to four rules.
+`suggest_fix` shows a model the guilty step, its answer, and an answer that turned out well if a replay had one. If no single step is guilty, it shows
+the whole run instead, and a rule goes into every model call (`Change(every=…)`). The model proposes up to four rules.
 Each is added to the prompt of that step and tried on four replays. The best one then faces a `Bet` of its own on fresh replays, so choosing the
 luckiest of four cannot pass for a proof.
 

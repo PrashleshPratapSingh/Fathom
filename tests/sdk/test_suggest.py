@@ -91,3 +91,39 @@ def test_a_rule_goes_where_the_instructions_are(asked, changed):
 def test_a_step_without_a_prompt_needs_to_be_told_where_the_rule_goes():
     with pytest.raises(ValueError, match="add_rule"):
         add_rule_to_prompt({"a": 1, "b": 2}, "R")
+
+
+def test_without_a_guilty_step_the_rule_goes_into_every_model_call(client):
+    """The second call always books a full hotel, so the failure comes back and no single step is to blame."""
+
+    @fathom_trace(client=client, kind="llm_call")
+    def plan(messages):
+        return "Paris"
+
+    @fathom_trace(client=client, kind="tool_call", side_effects="read")
+    def look_up(city):
+        return "2 hotels"
+
+    @fathom_trace(client=client, kind="llm_call")
+    def choose(messages):
+        return "free hotel" if GOOD in messages[0]["content"] else "full hotel"
+
+    def agent():
+        found = look_up(plan([{"role": "user", "content": "Where?"}]))
+        return choose([{"role": "system", "content": "You book hotels."}, {"role": "user", "content": found}])
+
+    recording = record(agent)
+    bad = lambda run: run.result == "full hotel"
+    cause = find_cause(recording, bad, seed=1)
+    assert cause.step is None
+    prompts = []
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return json.dumps(["Be nice.", GOOD])
+
+    found = suggest_fix(recording, bad, cause, ask, seed=2)
+    assert found.works and found.rule == GOOD, found.explanation
+    assert "every model call" in found.explanation
+    assert "You book hotels." in prompts[0] and "2 hotels" in prompts[0]  # the whole run, not just its first call
+    assert recording.replay(0, found.change).result == "free hotel"

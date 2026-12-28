@@ -27,9 +27,8 @@ from dataclasses import dataclass, field
 from math import exp, lgamma, log, log1p, sqrt
 
 from fathom_sdk.attempt import attempts
-from fathom_sdk.replay import Recording, Replay, ReplayError, Step, run_sync, why_stopped
+from fathom_sdk.replay import MODEL_CALLS, Recording, Replay, ReplayError, Step, run_sync, why_stopped
 
-MODEL_CALLS = ("llm_call", "agent_decision")
 _ALPHA = 0.05
 
 

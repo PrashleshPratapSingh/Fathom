@@ -61,16 +61,23 @@ class ReplayError(Exception):
     """The recording cannot be replayed as asked."""
 
 
+MODEL_CALLS = ("llm_call", "agent_decision")
+
+
 @dataclass(frozen=True)
 class Change:
     """What to do differently at the step a replay starts from.
 
     `output` makes the step return this value without running. `input` replaces some of
     its arguments and runs it. With neither, the step simply runs again.
+
+    `every` reaches further: it gets the arguments of each model call from that step on, and returns the ones to
+    replace. This is how to try a new sentence in a prompt that the agent uses in several calls.
     """
 
     output: Any = _NOTHING
     input: dict | None = None
+    every: Callable[[dict], dict] | None = None
 
 
 @dataclass
@@ -513,6 +520,10 @@ class _ReplaySession(_Session):
             return
         elif recorded is None or not _contains(recorded.path, self.cut.path):
             self.go_live()
+
+        if self.change.every and step.kind in MODEL_CALLS:
+            call.replace_arguments(self.change.every(plain))
+            plain = to_plain(call.arguments)
 
         how = "ran"
         if step.side_effects in ("write", "unknown") and not (recorded and recorded.has_children):

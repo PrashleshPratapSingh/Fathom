@@ -247,7 +247,8 @@ prove_fix(recording, failed, step=3, change=Change(input={"prompt": new_prompt})
 Without the fix, the case failed 10 of 10 times. With it, 0 of 10 times. So the fix works.
 ```
 
-No idea what to change? Let a model propose rules for the prompt of the guilty step. `ask` is any function from text to text:
+No idea what to change? Let a model propose rules for the prompt of the guilty step, or of the whole agent if no single step
+is guilty. `ask` is any function from text to text:
 
 ```python
 from fathom_sdk import suggest_fix

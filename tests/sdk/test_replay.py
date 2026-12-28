@@ -422,3 +422,18 @@ def test_the_error_says_where_to_look_when_the_agent_takes_another_path(client):
     recording = record(agent)
     with pytest.raises(ReplayError, match="remembers something from the run before"):
         recording.replay(from_step=1)
+
+
+def test_a_change_can_reach_every_model_call_from_the_step_on(client):
+    @fathom_trace(client=client, kind="llm_call")
+    def think(prompt):
+        return prompt
+
+    @fathom_trace(client=client, kind="tool_call", side_effects="read")
+    def look(prompt):
+        return prompt
+
+    recording = record(lambda: [think("a"), look("b"), think("c"), think("d")])
+    louder = Change(every=lambda asked: {"prompt": asked["prompt"].upper()})
+    assert recording.replay(0, louder).result == ["A", "b", "C", "D"]
+    assert recording.replay(2, louder).result == ["a", "b", "C", "D"]  # what lies before is restored
