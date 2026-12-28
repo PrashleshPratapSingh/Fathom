@@ -28,7 +28,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q --durations=12
 
   # Each framework in an environment of its own, because they disagree on versions of what they share.
   frameworks:
