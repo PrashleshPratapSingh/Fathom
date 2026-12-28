@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DagResponse, RootCauseAttribution, SpanResponse } from '../src/types/api';
 import { atMostPercent } from '../src/utils/format';
-import { buildVersions, describeVersion, noteFor, whyNoRewind } from '../src/utils/trace';
+import { blameOf, buildVersions, describeVersion, noteFor, whyNoRewind } from '../src/utils/trace';
 import { endingOf, fleetOf } from '../src/utils/voyage';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
@@ -83,6 +83,14 @@ test('each step carries the replays that restarted there', () => {
   const [version, rewind] = buildVersions(dag([...RUN, ...REPLAY], CAUSE));
   assert.deepEqual(version.steps.map((s) => s.restarts), [null, null, { failed: 2, tried: 12 }, null, null]);
   assert.ok(rewind.steps.every((s) => s.restarts === null)); // they belong to the recorded run
+});
+
+test('blame is listed when several places share it, with the part from before the first step', () => {
+  const parts = (blame?: Record<string, number>) =>
+    blameOf(buildVersions(dag(RUN, { ...CAUSE, blame }))[0]).map((p) => [p.step?.span.id ?? null, Math.round(p.share * 100)]);
+  assert.deepEqual(parts({ plan: 0.45, send: 0.35, look: 0.02 }), [[null, 18], ['plan', 45], ['send', 35]]);
+  assert.deepEqual(parts({ plan: 0.95 }), []); // one step did it all, which the finding says already
+  assert.deepEqual(parts(undefined), []);
 });
 
 test('causes stored before replays were counted still load', () => {

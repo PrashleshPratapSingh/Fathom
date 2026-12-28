@@ -220,7 +220,7 @@ def make_span(step: _Step, inputs: dict, result, error: BaseException | None, **
     else:
         status = "cancelled" if isinstance(error, (asyncio.CancelledError, KeyboardInterrupt)) else "failed"
         message = scrub_text("".join(traceback.format_exception(error)))
-    tokens, model = _usage(result)
+    tokens, model = usage_of(result)
     model = model or step.model
     llm_request = step.llm_request
     if step.kind == "llm_call" and not llm_request:
@@ -241,16 +241,18 @@ def make_span(step: _Step, inputs: dict, result, error: BaseException | None, **
     return SpanData(**{**span, **fields})
 
 
-def _usage(result) -> tuple[int, str | None]:
+def usage_of(result) -> tuple[int, str | None]:
     """Read token use and model name from an OpenAI- or Anthropic-style response, or from the pieces of one."""
     if isinstance(result, list):
-        reports = (_usage(piece) for piece in reversed(result) if not isinstance(piece, (list, str)))
+        reports = (usage_of(piece) for piece in reversed(result) if not isinstance(piece, (list, str)))
         return next((report for report in reports if report[0]), (0, None))
 
     def get(obj, key):
         return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
-    usage, model = get(result, "usage"), get(result, "model")
+    if get(result, "type") in ("response.completed", "response.incomplete"):  # the last piece of an OpenAI response
+        result = get(result, "response")
+    usage, model = get(result, "usage") or get(result, "token_usage"), get(result, "model")  # smolagents has the second
     if usage is None and (usage := get(result, "usage_metadata")):  # LangChain
         model = get(get(result, "response_metadata"), "model_name")
     counts = [get(usage, key) for key in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens")]

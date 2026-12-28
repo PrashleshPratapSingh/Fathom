@@ -7,9 +7,10 @@
 Two stages, on separate replays:
 
 1. Search. `StepSearch` picks the replays that narrow down the step fastest.
-2. Proof. Fresh replays compare "redo this step" with "keep it and redo only what follows".
-   If the step made no difference, both would fail equally often, and an exact test calls
-   that "proven" at most 5% of the time, whatever the search believed.
+2. Proof. Fresh replays compare "redo this step" with "keep it and redo only what follows",
+   in pairs, until the difference is clear. If the step made no difference, both would fail
+   equally often, and that is called "proven" at most 5% of the time, whatever the search
+   believed and however long the comparison went on.
 
 If the proof fails, the search learns from its replays and goes on, and a second proof on
 fresh replays may follow. The two share the 5%, most of it for the first.
@@ -24,9 +25,10 @@ from dataclasses import dataclass, field
 
 from fathom_sdk.attempt import attempts
 from fathom_sdk.replay import Call, Recording, Replay, ReplayError, Step, run_sync, why_stopped
-from fathom_sdk.search import StepSearch, fisher_one_sided, replays_for_proof, replays_that_can_prove
+from fathom_sdk.search import Bet, StepSearch, pairs_that_can_prove
 
 _ALPHAS = (0.04, 0.01)  # chance of a false proof at the first and at the second attempt
+_MOST_PAIRS = 20  # a difference that does not show in this many pairs of replays is not worth more
 _STILL_FAILS = 0.3  # failing this often after the guilty step is redone hints at a second one
 
 
@@ -46,6 +48,7 @@ class Cause:
     belief: dict[int | None, float] = field(default_factory=dict)  # probability per step index
     history: list[tuple[int, bool]] = field(default_factory=list)  # (replayed from, failed) that the search learned from
     restarts: dict[int, tuple[int, int]] = field(default_factory=dict)  # per step: (failed, all) replays that started there
+    blame: dict[int, float] = field(default_factory=dict)  # per step: how much it raised the chance of failing, as far as is known
 
 
 def find_cause(recording: Recording, failed: Callable[[Recording | Replay], bool], **options) -> Cause:
@@ -88,26 +91,25 @@ async def find_cause_async(
     count = len(recording.steps)
     if steps is not None and not (isinstance(steps, range) and steps.step == 1 and 0 <= steps.start < steps.stop <= count):
         raise ValueError(f"steps must be a range within the run's {count} steps, not {steps}")
-    probe = _Probe(recording, failed, simulate, seed, parallel)
-    if not recording.steps or not (await probe.fail([None]))[0]:
-        raise ReplayError("something outside the traced steps decides the outcome, so no traced step can be blamed")
+    probe = Probe(recording, failed, simulate, seed, parallel)
+    await probe.check()
 
-    search = StepSearch(count, costs=_costs(recording), hints=hints, decisive=decisive, allowed=steps)
+    search = StepSearch(count, costs=costs_from_each_step(recording), hints=hints, decisive=decisive, allowed=steps)
     cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[0])
-    if cause.p_value is not None and not cause.proven and replays_that_can_prove(_ALPHAS[1]) <= (budget - probe.count) // 2:
+    if cause.p_value is not None and not cause.proven and pairs_that_can_prove(_ALPHAS[1]) <= (budget - probe.count) // 2:
         cause = await _attempt(recording, probe, search, budget, confidence, _ALPHAS[1])
     cause.replays, cause.restarts = probe.count, {index: (bad, tried) for index, (bad, tried) in sorted(probe.restarts.items())}
     if cause.proven and cause.step.index and cause.fail_rate_redone >= _STILL_FAILS:
         cause.explanation += (
             f" Even so, redoing it still failed {cause.fail_rate_redone:.0%} of the time, so an earlier step may matter too. "
-            f"To look for one, pass steps=range(0, {cause.step.index})."
+            f"To look for one, pass steps=range(0, {cause.step.index}). share_blame shows how much each step contributed."
         )
     if probe.changed_inputs:
         cause.explanation += _changed_inputs(recording, probe.changed_inputs)
     return cause
 
 
-async def _attempt(recording, probe: "_Probe", search: StepSearch, budget: int, confidence: float, alpha: float) -> Cause:
+async def _attempt(recording, probe: "Probe", search: StepSearch, budget: int, confidence: float, alpha: float) -> Cause:
     """Search until sure enough, then try to prove it."""
     reserve = min(20, budget // 3)
     while probe.count < budget - reserve and not search.is_settled(confidence):
@@ -119,38 +121,44 @@ async def _attempt(recording, probe: "_Probe", search: StepSearch, budget: int, 
         if probe.is_stuck():
             break
     index, sure = search.best()
-    cause = Cause(None, sure, False, "", 0, belief=search.posterior(), history=probe.history)
+    cause = Cause(None, sure, False, "", 0, belief=search.posterior(), history=probe.history, blame=search.blame())
     if probe.is_stuck():
         _explain_block(cause, probe)
     elif index is None:
         cause.explanation = _no_step(probe.history)
     else:
         cause.step = recording.steps[index]
-        each = replays_for_proof(*search.rates(index), alpha, most=(budget - probe.count) // 2)
-        await _prove(cause, probe, search, each, alpha)
+        await _prove(cause, probe, search, budget, alpha)
     return cause
 
 
-async def _prove(cause: Cause, probe: "_Probe", search: StepSearch, each: int, alpha: float):
-    """Compare redoing the step with keeping it, on replays the search has not seen."""
+async def _prove(cause: Cause, probe: "Probe", search: StepSearch, budget: int, alpha: float):
+    """Compare redoing the step with keeping it, on replays the search has not seen, until the difference is clear."""
     index = cause.step.index
     following = index + 1 if index + 1 < len(probe.recording.steps) else None
     name = f"'{cause.step.name}' (steps[{index}])"
-    if not each:
+    bet = Bet(*search.rates(index))
+    redone, kept = [], []
+    while (room := min(_MOST_PAIRS - len(redone), (budget - probe.count) // 2)) > 0 and bet.p_value > alpha and not bet.is_hopeless:
+        pairs = min(room, max(1, probe.parallel // 2))
+        outcomes = await probe.fail([index, following] * pairs, stop_when_blocked=True)
+        if None in outcomes:
+            # Leaving this replay out would bias the comparison: runs that write may end well more often than others.
+            _explain_block(cause, probe, f"The search points at {name}, but this cannot be proven yet. ")
+            return
+        for pair in zip(outcomes[::2], outcomes[1::2]):
+            bet.add(*pair)
+            redone.append(pair[0])
+            kept.append(pair[1])
+    if not redone:
         cause.explanation = f"The search points at {name}, but no replays were left to prove it."
         return
-    outcomes = await probe.fail([index] * each + [following] * each, stop_when_blocked=True)
-    if None in outcomes:
-        # Leaving this replay out would bias the comparison: runs that write may end well more often than others.
-        _explain_block(cause, probe, f"The search points at {name}, but this cannot be proven yet. ")
-        return
-    redone, kept = outcomes[:each], outcomes[each:]
-    cause.p_value = fisher_one_sided(sum(redone), len(redone), sum(kept), len(kept))
+    cause.p_value = bet.p_value
     cause.fail_rate_redone = sum(redone) / len(redone)
     cause.fail_rate_kept = sum(kept) / len(kept)
     cause.proven = cause.p_value <= alpha
     if not cause.proven:
-        for start, outcome in zip([index] * each + [following] * each, outcomes):
+        for start, outcome in [(index, o) for o in redone] + [(following, o) for o in kept]:
             if start in search.allowed:  # not for None, where everything was restored, nor for steps left out
                 search.update(start, outcome)
                 probe.history.append((start, outcome))
@@ -160,12 +168,12 @@ async def _prove(cause: Cause, probe: "_Probe", search: StepSearch, each: int, a
     ) + ("So this step decided the failure." if cause.proven else "That is not enough to prove it.")
 
 
-def _explain_block(cause: Cause, probe: "_Probe", start: str = ""):
+def _explain_block(cause: Cause, probe: "Probe", start: str = ""):
     cause.blocked_by = name = probe.blocked.most_common(1)[0][0]
     cause.explanation = f"{start}Replays called '{name}' in a new way and stopped there. {why_stopped(probe.stops[name])}."
 
 
-class _Probe:
+class Probe:
     """Runs replays and judges them, keeping count."""
 
     def __init__(self, recording, failed, simulate, seed, parallel):
@@ -177,6 +185,11 @@ class _Probe:
         self.history: list[tuple[int, bool]] = []
         self.restarts: dict[int, list[int]] = {}
         self.changed_inputs: list[int] = []  # steps that get other inputs even when nothing is redone
+
+    async def check(self):
+        """With every step restored, the run must fail as it did."""
+        if not self.recording.steps or not (await self.fail([None]))[0]:
+            raise ReplayError("something outside the traced steps decides the outcome, so no traced step can be blamed")
 
     async def fail(self, starts: list[int | None], stop_when_blocked: bool = False) -> list[bool | None]:
         """Replay from each of these steps (None restores everything). An outcome of None means a write stopped it."""
@@ -202,7 +215,7 @@ class _Probe:
         return blocked >= 3 and blocked > len(self.history)
 
 
-def _costs(recording: Recording) -> list[int]:
+def costs_from_each_step(recording: Recording) -> list[int]:
     """Model calls a replay from each step has to repeat, plus one for the rest."""
     costs, calls = [], 1
     for step in reversed(recording.steps):
@@ -225,4 +238,4 @@ def _no_step(history) -> str:
             f"The run always failed again ({len(history)} of {len(history)} replays), whichever step it restarted from. "
             "The agent repeats this mistake, so look at its prompt, model or tools rather than at one step."
         )
-    return "The run sometimes recovers, but no single step makes the difference."
+    return "The run sometimes recovers, but no single step makes the difference. share_blame shows how much each step contributed."

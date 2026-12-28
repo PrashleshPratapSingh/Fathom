@@ -132,6 +132,7 @@ class CauseCreate(BaseModel):
     explanation: str
     belief: dict[UUID, float] = Field(default_factory=dict)
     restarts: dict[UUID, tuple[int, int]] = Field(default_factory=dict)  # (failed, all) replays from each step
+    blame: dict[UUID, float] = Field(default_factory=dict)  # how much each step raised the chance of failing
 
 
 # ──────────────────────────────────────────
@@ -242,6 +243,7 @@ class RootCauseAttribution(BaseModel):
     blocked_by: str | None = None
     belief: dict[UUID, float] = Field(default_factory=dict)
     restarts: dict[UUID, tuple[int, int]] = Field(default_factory=dict)  # (failed, all) replays from each step
+    blame: dict[UUID, float] = Field(default_factory=dict)  # how much each step raised the chance of failing
     path: list[UUID] = Field(default_factory=list)
     explanation: str
 

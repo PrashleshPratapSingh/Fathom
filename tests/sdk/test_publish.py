@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from fathom_sdk import Change, fathom_trace, find_cause, publish_cause, publish_replay, record, serve_replays
+from fathom_sdk import Change, fathom_trace, find_cause, publish_cause, publish_replay, record, serve_replays, share_blame
 
 
 @pytest.fixture
@@ -98,6 +98,15 @@ def test_a_proven_cause_is_reported_with_its_evidence(client, backend):
     failed, tried = body["restarts"][ids[1]]
     assert failed / tried < 0.5  # the search and the proof both redid this step
     assert sum(tried for _, tried in body["restarts"].values()) <= cause.replays
+    assert max(body["blame"], key=body["blame"].get) == ids[1]
+
+    shared = share_blame(recording, lambda run: run.result == "bad", budget=30, seed=1)
+    publish_cause(client, recording, cause, shared)
+    client.flush()
+    body = backend.posts_to(f"/runs/{recording.run_id}/cause")[-1]
+    assert body["blame"] == {ids[i]: part for i, part in shared.by_step.items()}
+    count = lambda *counted: sum(tried for one in counted for _, tried in one.values())
+    assert count(body["restarts"]) == count(cause.restarts, shared.restarts)
 
 
 def test_worker_runs_what_the_ui_asks_for(agent, client, backend):

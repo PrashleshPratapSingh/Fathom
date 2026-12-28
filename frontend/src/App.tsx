@@ -6,6 +6,7 @@ import { ModeToggle, Segmented } from './components/ModeToggle';
 import { NodeInspector } from './components/NodeInspector';
 import { RunList } from './components/RunList';
 import { Coast, SeaChart } from './components/SeaChart';
+import { SharedBlame } from './components/SharedBlame';
 import { CheckProgress, DagResponse, RunResponse } from './types/api';
 import { checkRun, errorText, getDag, getRuns, isLocked, rewindStep, setAccessKey } from './utils/api';
 import { plural, stepName } from './utils/format';
@@ -263,6 +264,7 @@ export function App() {
             {finding.detail && <p className="mt-2 max-w-[65ch]">{finding.detail}</p>}
             {step && <SeaChart version={version} status={openDag!.run.status} selectedId={step.span.id} onSelect={selectStep} />}
             {version.cause && version.origin && <CauseProof cause={version.cause} stepNumber={version.origin.number} />}
+            <SharedBlame version={version} nameOf={(span) => stepName(span.name, isDevMode)} onSelect={selectStep} />
             {version.origin && version.steps.length > 8 && view === 'timeline' && (
               <button
                 type="button"
@@ -362,6 +364,7 @@ export function App() {
             previous={step.span.origin_span_id ? byId.get(step.span.origin_span_id) ?? null : null}
             verdict={step.role === 'origin' && version.cause ? noteFor(step, version) : null}
             belief={version.cause?.belief[step.span.id] ?? null}
+            blame={version.cause?.blame?.[step.span.id] ?? null}
             isDevMode={isDevMode}
             onBack={() => setPane('run')}
             onRewind={rewind}

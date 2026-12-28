@@ -123,6 +123,8 @@ export interface RootCauseAttribution {
   belief: Record<string, number>;
   /** Replays that restarted at each step: how many failed, and how many there were. Missing in older causes. */
   restarts?: Record<string, [number, number]>;
+  /** How much each step raised the chance of failing, as far as the replays tell. Missing in older causes. */
+  blame?: Record<string, number>;
   path: string[];
   explanation: string;
 }

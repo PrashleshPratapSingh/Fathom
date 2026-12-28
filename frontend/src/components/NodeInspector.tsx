@@ -17,6 +17,7 @@ interface NodeInspectorProps {
   verdict: string | null;
   /** Chance that this step caused the failure, once replays tested it. */
   belief: number | null;
+  blame: number | null;
   isDevMode: boolean;
   onBack: () => void;
   onRewind: (spanId: string, input: Record<string, unknown>) => Promise<void>;
@@ -119,6 +120,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   previous,
   verdict,
   belief,
+  blame,
   isDevMode,
   onBack,
   onRewind,
@@ -140,6 +142,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     ...(span.token_count > 0 ? ([['Tokens', span.token_count.toLocaleString()]] as [string, string][]) : []),
     ...(span.model_name ? ([['Model', span.model_name]] as [string, string][]) : []),
     ...(belief !== null ? ([['Chance of being the cause', asPercent(belief)]] as [string, string][]) : []),
+    ...(blame !== null ? ([['Raised the risk of failing by', asPercent(blame)]] as [string, string][]) : []),
   ];
 
   const editButton = canRewind && (

@@ -89,6 +89,7 @@ async def test_a_cause_found_by_replays_replaces_the_guess(api):
         "fail_rate_kept": 1.0, "replays": 31, "blocked_by": None, "explanation": "Doing 'plan' (steps[0]) again ...",
         "belief": {ids["plan"]: 0.97, ids["send"]: 0.02},
         "restarts": {ids["plan"]: [2, 12]},
+        "blame": {ids["plan"]: 0.77, ids["send"]: 0.03},
     }
     assert (await api.post(f"/runs/{run_id}/cause", json=cause)).status_code == 204
     dag = (await api.get(f"/runs/{run_id}/dag")).json()

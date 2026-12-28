@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable
 from uuid import UUID, uuid4
 
+from fathom_sdk.blame import SharedBlame
 from fathom_sdk.cause import Cause
 from fathom_sdk.client import FathomClient
 from fathom_sdk.replay import Change, Recording, Replay, ReplayError, Stop, enclosing
@@ -53,8 +54,12 @@ def publish_replay(client: FathomClient, recording: Recording, replay: Replay) -
     return group
 
 
-def publish_cause(client: FathomClient, recording: Recording, cause: Cause):
-    """Show the outcome of `find_cause` on the recorded run."""
+def publish_cause(client: FathomClient, recording: Recording, cause: Cause, shared: SharedBlame | None = None):
+    """Show the outcome of `find_cause` on the recorded run. Add that of `share_blame` for a sharper view of each step's part."""
+    restarts = {
+        index: [a + b for a, b in zip(cause.restarts.get(index, (0, 0)), shared.restarts.get(index, (0, 0)))] if shared else counts
+        for index, counts in {**(shared.restarts if shared else {}), **cause.restarts}.items()
+    }
     client.post(
         f"/runs/{recording.run_id}/cause",
         {
@@ -67,8 +72,9 @@ def publish_cause(client: FathomClient, recording: Recording, cause: Cause):
             "replays": cause.replays,
             "blocked_by": cause.blocked_by,
             "explanation": cause.explanation,
-            "restarts": {str(recording.steps[i].span_id): counts for i, counts in cause.restarts.items()},
+            "restarts": {str(recording.steps[i].span_id): counts for i, counts in restarts.items()},
             "belief": {str(recording.steps[i].span_id): p for i, p in cause.belief.items() if i is not None},
+            "blame": {str(recording.steps[i].span_id): part for i, part in (shared.by_step if shared else cause.blame).items()},
         },
     )
 

@@ -289,6 +289,18 @@ function layOut(draft: Draft, label: string, dag: DagResponse, byId: Map<string,
   };
 }
 
+/** Smaller parts than this are within the noise of a few dozen replays. */
+const WORTH_NAMING = 0.1;
+
+/** Where the chance of failing came from: before the first step (no step), and at each step that raised it. Empty unless it is shared. */
+export function blameOf({ steps, cause }: Version): { step: Step | null; share: number }[] {
+  if (!cause?.blame || !Object.keys(cause.blame).length) return [];
+  const raised = steps.map((step) => ({ step, share: cause.blame![step.span.id] ?? 0 }));
+  const before = Math.max(0, 1 - raised.reduce((sum, { share }) => sum + share, 0));
+  const parts = [{ step: null, share: before }, ...raised].filter(({ share }) => share >= WORTH_NAMING);
+  return parts.length > 1 ? parts : [];
+}
+
 function listNumbers(numbers: number[]): string {
   if (numbers.length === 1) return `Step ${numbers[0]}`;
   if (numbers.length > 4) return `${numbers.length} later steps`;
