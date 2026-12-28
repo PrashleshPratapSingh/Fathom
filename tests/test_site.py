@@ -61,3 +61,16 @@ def test_the_agents_it_had_never_seen():
     assert f'id="frameworks">{right}</span> of {asked} times' in PAGE
     said = re.sub("<.*?>", "", re.search(r'id="said">(.*?)</code>', PAGE)[1])
     assert said in (RESULTS / "unseen.md").read_text(encoding="utf-8")
+
+
+def test_the_failures_to_pick_are_the_recorded_ones():
+    rows = {row["seed"]: row for row in map(json.loads, (ROOT / "benchmarks/data/runs.jsonl").read_text(encoding="utf-8").splitlines())}
+    on_page = iter(re.findall(r"^      \['.*?', '([xo]{20})'\],$", PAGE, re.M))
+    for seed, planted in ((1037, 5), (1009, None), (1006, 7)):
+        run = rows[seed]
+        for start in sorted(run["replays"], key=int):
+            assert next(on_page) == "".join("x" if failed else "o" for failed, *_ in run["replays"][start])
+        assert f"The agent paid ${run['result']}" in PAGE and f"right answer is ${run['correct']:g}." in PAGE
+        assert run["planted_step"] == (None if planted is None else 2 * (planted - 1))
+        assert planted is None or f"We slipped a mistake into step {planted}" in PAGE
+    assert next(on_page, None) is None
