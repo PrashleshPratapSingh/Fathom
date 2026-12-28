@@ -210,6 +210,17 @@ class RootCause(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class Survey(Base):
+    """What many failed runs have in common, from the SDK's `survey_failures`."""
+
+    __tablename__ = "surveys"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    name = Column(String(255), nullable=False)
+    details = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 class ReplayJob(Base):
     """A replay someone asked for in the UI. The agent's own process picks it up and runs it."""
 

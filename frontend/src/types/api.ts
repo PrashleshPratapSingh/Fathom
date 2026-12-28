@@ -139,6 +139,29 @@ export interface DagResponse {
   root_cause: RootCauseAttribution | null;
 }
 
+/** What replays found about one run, in short. No step means that no single one decided the failure. */
+export interface CauseSummary {
+  run_id: string;
+  name: string;
+  step: string | null;
+  proven: boolean;
+  confidence: number;
+}
+
+/** Many failed runs examined together with the SDK's `survey_failures`. */
+export interface SurveyResponse {
+  id: string;
+  name: string;
+  created_at: string;
+  failures: number;
+  repeat_rate: number;
+  ceiling: number;
+  ceiling_sure: number;
+  replays: number;
+  explanation: string;
+  by_step: { name: string; blame: number; low: number; high: number; p_value: number; runs: number }[];
+}
+
 export interface ReplayState {
   id: string;
   status: 'queued' | 'running' | 'done' | 'failed';

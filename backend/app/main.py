@@ -18,6 +18,7 @@ from app.database import Base, engine
 from app.routers.evaluations import router as eval_router
 from app.routers.graph import router as graph_router
 from app.routers.ingest import router as ingest_router
+from app.routers.overview import router as overview_router
 from app.routers.rewind import replay_router
 from app.routers.rewind import router as rewind_router
 
@@ -51,7 +52,7 @@ def create_app(ui_dir: str | None = settings.UI_DIR) -> FastAPI:
     app = FastAPI(
         title="Fathom",
         description="Records AI agent runs and proves which step made them fail.",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
     app.middleware("http")(require_key)
@@ -63,7 +64,7 @@ def create_app(ui_dir: str | None = settings.UI_DIR) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for router in (ingest_router, eval_router, graph_router, rewind_router, replay_router):
+    for router in (ingest_router, eval_router, graph_router, rewind_router, replay_router, overview_router):
         app.include_router(router)
 
     @app.get("/api/v1/health", tags=["Health"])

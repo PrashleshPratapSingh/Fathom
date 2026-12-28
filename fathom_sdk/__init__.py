@@ -19,7 +19,7 @@ from fathom_sdk.check import Check
 from fathom_sdk.estimate import CostEstimate, estimate_cost
 from fathom_sdk.fix import Fix, fail_rate, prove_fix, prove_fix_async
 from fathom_sdk.model import trace_model
-from fathom_sdk.publish import publish_cause, publish_replay, serve_replays
+from fathom_sdk.publish import publish_cause, publish_replay, publish_survey, serve_replays
 from fathom_sdk.replay import Change, Recording, ReplayError, record, record_async
 from fathom_sdk.suggest import Suggestion, suggest_fix, suggest_fix_async
 from fathom_sdk.survey import Survey, survey_failures, survey_failures_async
@@ -58,5 +58,6 @@ __all__ = [
     "prove_fix_async",
     "publish_cause",
     "publish_replay",
+    "publish_survey",
     "serve_replays",
 ]

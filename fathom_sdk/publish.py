@@ -12,6 +12,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import asdict
 from uuid import UUID, uuid4
 
 from fathom_sdk.blame import SharedBlame
@@ -19,6 +20,7 @@ from fathom_sdk.cause import Cause
 from fathom_sdk.client import FathomClient
 from fathom_sdk.replay import Change, Recording, Replay, ReplayError, Stop, enclosing
 from fathom_sdk.serialize import CUT, HIDDEN, to_jsonable
+from fathom_sdk.survey import Survey
 from fathom_sdk.tracer import make_span
 
 logger = logging.getLogger("fathom_sdk")
@@ -75,6 +77,23 @@ def publish_cause(client: FathomClient, recording: Recording, cause: Cause, shar
             "restarts": {str(recording.steps[i].span_id): counts for i, counts in restarts.items()},
             "belief": {str(recording.steps[i].span_id): p for i, p in cause.belief.items() if i is not None},
             "blame": {str(recording.steps[i].span_id): part for i, part in (shared.by_step if shared else cause.blame).items()},
+        },
+    )
+
+
+def publish_survey(client: FathomClient, survey: Survey, name: str = "Survey"):
+    """Show the outcome of `survey_failures` in the overview of all runs."""
+    client.post(
+        "/surveys",
+        {
+            "name": name[:255],
+            "failures": survey.failures,
+            "repeat_rate": survey.repeat_rate,
+            "ceiling": survey.ceiling(0.5),
+            "ceiling_sure": survey.ceiling(0.5, sure=True),
+            "replays": survey.replays,
+            "explanation": survey.explanation,
+            "by_step": [asdict(step) for step in survey.by_step],
         },
     )
 

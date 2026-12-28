@@ -8,6 +8,8 @@ interface RunListProps {
   runs: RunResponse[];
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
+  isOverview: boolean;
+  onOverview: () => void;
   isLoading: boolean;
   hasError: boolean;
 }
@@ -21,7 +23,7 @@ const STATUS: Record<RunStatus, { tone: Tone; label: string }> = {
   rewound: { tone: 'held', label: 'Rewound' },
 };
 
-export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectRun, isLoading, hasError }) => {
+export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectRun, isOverview, onOverview, isLoading, hasError }) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
 
@@ -61,6 +63,17 @@ export const RunList: React.FC<RunListProps> = ({ runs, selectedRunId, onSelectR
           ))}
         </div>
       </div>
+
+      <button
+        type="button"
+        aria-current={isOverview ? 'true' : undefined}
+        onClick={onOverview}
+        className={`px-5 py-3 text-left font-semibold focus-visible:outline-offset-[-3px] ${
+          isOverview ? 'bg-deep' : 'hover:bg-tidal'
+        }`}
+      >
+        All runs together
+      </button>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         {visible.length > 0 ? (

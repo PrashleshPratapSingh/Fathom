@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { CheckProgress, DagResponse, ReplayState, RunResponse } from '../types/api';
+import { CauseSummary, CheckProgress, DagResponse, ReplayState, RunResponse, SurveyResponse } from '../types/api';
 
 const http = axios.create({ baseURL: '/api/v1' });
 
@@ -27,6 +27,10 @@ export const isLocked = (error: unknown) => axios.isAxiosError(error) && error.r
 export const getRuns = () => http.get<RunResponse[]>('/runs').then((r) => r.data);
 
 export const getDag = (runId: string) => http.get<DagResponse>(`/runs/${runId}/dag`).then((r) => r.data);
+
+export const getCauses = () => http.get<CauseSummary[]>('/causes').then((r) => r.data);
+
+export const getSurveys = () => http.get<SurveyResponse[]>('/surveys').then((r) => r.data);
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

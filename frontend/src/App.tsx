@@ -4,6 +4,7 @@ import { DepthChart } from './components/DepthChart';
 import { KeyForm } from './components/KeyForm';
 import { ModeToggle, Segmented } from './components/ModeToggle';
 import { NodeInspector } from './components/NodeInspector';
+import { Overview } from './components/Overview';
 import { RunList } from './components/RunList';
 import { Coast, SeaChart } from './components/SeaChart';
 import { SharedBlame } from './components/SharedBlame';
@@ -28,6 +29,7 @@ function readUrl() {
     versionId: params.get('version') ?? 'original',
     stepId: params.get('step'),
     view: (params.get('view') === 'graph' ? 'graph' : 'timeline') as View,
+    isOverview: params.has('all'),
   };
 }
 
@@ -46,7 +48,9 @@ export function App() {
   const [versionId, setVersionId] = useState(initial.versionId);
   const [stepId, setStepId] = useState(initial.stepId);
   const [view, setView] = useState<View>(initial.view);
-  const [pane, setPane] = useState<Pane>(initial.stepId ? 'step' : initial.runId ? 'run' : 'runs');
+  const [isOverview, setIsOverview] = useState(initial.isOverview);
+  const [refreshes, setRefreshes] = useState(0);
+  const [pane, setPane] = useState<Pane>(initial.stepId ? 'step' : initial.runId || initial.isOverview ? 'run' : 'runs');
   const [isDevMode, setIsDevMode] = useState(readMode);
   const [isNight, setIsNight] = useState(document.documentElement.dataset.light === 'night');
 
@@ -99,6 +103,7 @@ export function App() {
 
   const refresh = async () => {
     setError(null);
+    setRefreshes((n) => n + 1);
     await Promise.all([loadRuns(), runId ? loadDag(runId) : true]);
   };
 
@@ -111,16 +116,18 @@ export function App() {
 
   useEffect(() => {
     const params = new URLSearchParams();
+    if (isOverview) params.set('all', '1');
     if (runId) params.set('run', runId);
     if (versionId !== 'original') params.set('version', versionId);
     if (stepId) params.set('step', stepId);
     if (view !== 'timeline') params.set('view', view);
     const query = params.toString();
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
-  }, [runId, versionId, stepId, view]);
+  }, [isOverview, runId, versionId, stepId, view]);
 
   const selectRun = (id: string) => {
     setPane('run');
+    setIsOverview(false);
     if (id === runId) return;
     setRunId(id);
     setVersionId('original');
@@ -221,7 +228,18 @@ export function App() {
         aria-label="Runs"
         className={`w-full shrink-0 split:block split:w-64 ${shownPane === 'runs' ? '' : 'hidden'}`}
       >
-        <RunList runs={runs} selectedRunId={runId} onSelectRun={selectRun} isLoading={isLoadingRuns} hasError={error !== null} />
+        <RunList
+          runs={runs}
+          selectedRunId={isOverview ? null : runId}
+          onSelectRun={selectRun}
+          isOverview={isOverview}
+          onOverview={() => {
+            setIsOverview(true);
+            setPane('run');
+          }}
+          isLoading={isLoadingRuns}
+          hasError={error !== null}
+        />
       </nav>
       <Coast />
 
@@ -234,7 +252,7 @@ export function App() {
           <button type="button" onClick={() => setPane('runs')} className="link split:hidden">
             All runs
           </button>
-          <p className="hidden min-w-0 flex-1 truncate split:block">{openDag?.run.name}</p>
+          <p className="hidden min-w-0 flex-1 truncate split:block">{isOverview ? 'All runs together' : openDag?.run.name}</p>
           <div className="flex items-center gap-4">
             <button type="button" onClick={refresh} className="link">
               Refresh
@@ -255,7 +273,9 @@ export function App() {
           </div>
         )}
 
-        {version && finding ? (
+        {isOverview ? (
+          <Overview isDevMode={isDevMode} version={refreshes} onSelectRun={selectRun} />
+        ) : version && finding ? (
           <div className="flex flex-1 flex-col px-5 pb-12 pt-6 split:px-8 split:pt-8">
             <p className="mb-2 split:hidden">{openDag!.run.name}</p>
             <h2 className="max-w-[40ch] break-words text-headline font-bold tracking-tight [text-wrap:balance]">
@@ -349,7 +369,7 @@ export function App() {
         )}
       </main>
 
-      {step && version && openDag && (
+      {!isOverview && step && version && openDag && (
         <aside
           aria-label="Step details"
           className={`min-w-0 flex-1 overflow-y-auto border-line wide:block wide:w-[26.5rem] wide:flex-none wide:border-l ${

@@ -135,6 +135,30 @@ class CauseCreate(BaseModel):
     blame: dict[UUID, float] = Field(default_factory=dict)  # how much each step raised the chance of failing
 
 
+class StepBlame(BaseModel):
+    """How much one kind of step contributed to many failures, with the 95% interval."""
+
+    name: str
+    blame: float
+    low: float
+    high: float
+    p_value: float
+    runs: int
+
+
+class SurveyCreate(BaseModel):
+    """The outcome of the SDK's `survey_failures`."""
+
+    name: str = Field(..., max_length=255)
+    failures: int = Field(..., ge=1)
+    repeat_rate: float = Field(..., ge=0, le=1)  # share of failed runs that failed again when started over
+    ceiling: float = Field(..., ge=0, le=1)  # most failures that one step can have decided, as an estimate
+    ceiling_sure: float = Field(..., ge=0, le=1)  # the same with 95% confidence
+    replays: int = Field(..., ge=0)
+    explanation: str
+    by_step: list[StepBlame] = Field(default_factory=list)
+
+
 # ──────────────────────────────────────────
 # Response Schemas
 # ──────────────────────────────────────────
@@ -246,6 +270,21 @@ class RootCauseAttribution(BaseModel):
     blame: dict[UUID, float] = Field(default_factory=dict)  # how much each step raised the chance of failing
     path: list[UUID] = Field(default_factory=list)
     explanation: str
+
+
+class SurveyResponse(SurveyCreate):
+    id: UUID
+    created_at: datetime
+
+
+class CauseSummary(BaseModel):
+    """What replays found about one run, in short. No step means that no single one decided the failure."""
+
+    run_id: UUID
+    name: str
+    step: str | None
+    proven: bool
+    confidence: float
 
 
 class DagResponse(BaseModel):

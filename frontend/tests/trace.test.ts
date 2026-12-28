@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { DagResponse, RootCauseAttribution, SpanResponse } from '../src/types/api';
 import { atMostPercent } from '../src/utils/format';
 import { blameOf, buildVersions, describeVersion, noteFor, whyNoRewind } from '../src/utils/trace';
+import { groupByStep, scaleOf } from '../src/utils/overview';
 import { endingOf, fleetOf } from '../src/utils/voyage';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
@@ -219,4 +220,20 @@ test('each replay is one ship, and a large number of them keeps its proportions'
   assert.deepEqual(count(1, 200), [1, 40], 'the one that failed must not vanish');
   assert.deepEqual(count(199, 200), [39, 40], 'nor the one that worked');
   assert.deepEqual(count(200, 200), [40, 40]);
+});
+
+test('examined runs are grouped by the step that decided them, and those without one come last', () => {
+  const cause = (run_id: string, at: string | null, proven: boolean, confidence = 0.9) => ({ run_id, name: run_id, step: at, proven, confidence });
+  const groups = groupByStep([
+    cause('a', null, false), cause('b', null, false), cause('c', null, false),
+    cause('d', 'plan', false, 0.6), cause('e', 'send', true), cause('f', 'send', false), cause('g', 'plan', false, 0.8), cause('h', 'plan', true),
+  ]);
+  assert.deepEqual(groups.map((g) => [g.step, g.causes.length, g.proven]), [['plan', 3, 1], ['send', 2, 1], [null, 3, 0]]);
+  assert.deepEqual(groups[0].causes.map((c) => c.run_id), ['h', 'g', 'd']);
+});
+
+test('the scale of a survey holds zero and every interval', () => {
+  const at = scaleOf([{ low: -0.1, high: 0.3 }, { low: 0.05, high: 0.2 }]);
+  assert.deepEqual([at(-0.1), Math.round(at(0)), at(0.3)], [0, 25, 100]);
+  assert.equal(scaleOf([])(0), 0);
 });

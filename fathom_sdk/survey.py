@@ -189,7 +189,7 @@ def _explain(survey: Survey) -> str:
     elif survey.by_step:
         text += "No kind of step stands out. "
     if survey.recovered and limit >= 0.5:
-        text += "Use find_cause on the runs listed in `recovered`."
+        text += "Use find_cause on the runs that did not fail again."
     return text.strip()
 
 

@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from fathom_sdk import Change, fathom_trace, find_cause, publish_cause, publish_replay, record, serve_replays, share_blame
+from fathom_sdk import Change, Survey, fathom_trace, find_cause, publish_cause, publish_replay, publish_survey, record, serve_replays, share_blame
 
 
 @pytest.fixture
@@ -181,3 +181,14 @@ def test_values_the_ui_never_saw_in_full_are_not_sent_back_as_input(client, back
     stop.set()
     worker.join(5)
     assert seen[-1] == ("s3cret-value", "longer")
+
+
+def test_a_survey_is_reported_with_its_limits(client, backend):
+    survey = Survey.from_outcomes([True] * 30 + [False] * 10, {"choose": [1] * 9 + [0] * 31, "reply": [0] * 40})
+    publish_survey(client, survey, "Hotels")
+    client.flush()
+    (body,) = backend.posts_to("/surveys")
+    assert (body["name"], body["failures"], body["repeat_rate"], body["ceiling"]) == ("Hotels", 40, 0.75, 0.5)
+    assert body["ceiling_sure"] > body["ceiling"]
+    assert [step["name"] for step in body["by_step"]] == ["choose", "reply"]
+    assert body["by_step"][0]["low"] < body["by_step"][0]["blame"] < body["by_step"][0]["high"]
