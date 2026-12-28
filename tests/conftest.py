@@ -19,6 +19,7 @@ class FakeBackend:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"  # keep connections open, as the real backend does
+            disable_nagle_algorithm = True  # else Linux waits 40 ms between the head and the body of every answer
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
