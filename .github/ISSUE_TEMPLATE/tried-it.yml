@@ -1,0 +1,38 @@
+name: I tried Fathom on my agent
+description: Five short questions. Bad news is as welcome as good news.
+title: "Tried it: "
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: What does your agent do, and what is it built with?
+      placeholder: Answers support mails, LangGraph, GPT model
+    validations:
+      required: true
+  - type: dropdown
+    id: got
+    attributes:
+      label: How far did you get?
+      options:
+        - I could not install or connect it
+        - It ran, but the answer was wrong or did not help
+        - It named a step, and that was the right one
+        - It said that no single step was to blame, and that was right
+        - I cannot tell whether the answer was right
+    validations:
+      required: true
+  - type: textarea
+    id: hard
+    attributes:
+      label: Where did you get stuck, or what surprised you?
+      description: Please do not paste keys or private data of your users.
+  - type: input
+    id: time
+    attributes:
+      label: How long did it take from installing to the first answer?
+      placeholder: 15 minutes
+  - type: dropdown
+    id: again
+    attributes:
+      label: Would you use it again for the next failure?
+      options: ["Yes", "Maybe", "No"]

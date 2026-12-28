@@ -3,6 +3,10 @@
 Your AI agent failed. Fathom runs it again from different steps and tells you which step decided the failure, with a test
 that is wrong at most 5% of the time. Node 20 or newer, no dependencies.
 
+```bash
+npm install https://github.com/abhishektiwari8626-ctrl/Fathom/releases/download/v0.3.0/fathom-replay-0.3.0.tgz
+```
+
 ```ts
 import { findCause, record, trace } from 'fathom-replay';
 

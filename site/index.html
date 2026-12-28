@@ -214,7 +214,7 @@ footer a{display:inline-flex;align-items:center;min-height:32px}
 <section class="sheet" id="demo">
   <div class="split">
     <div class="words">
-      <h2>Pick a failure. Watch Fathom search.</h2>
+      <h2>Pick a failure to search</h2>
       <p class="soft">The search runs in your browser. The replays were recorded with a real AI model.</p>
       <div id="pick" role="group" aria-label="Failure"><button class="button" type="button">Desk lamp</button><button class="button" type="button">Rice cooker</button><button class="button" type="button">Toaster</button></div>
       <p id="asked"></p>
@@ -230,16 +230,16 @@ footer a{display:inline-flex;align-items:center;min-height:32px}
     <div class="words">
       <h2>Three lines, one answer</h2>
       <p class="lead soft" style="margin:0">Say what counts as a failure. Fathom does the replays and answers in plain English.</p>
-      <p class="soft">For a LangChain agent, one more line connects every step. In other agents you mark each step with a line of its own.</p>
+      <p class="soft">One more line connects every step of an agent built with LangChain, OpenAI Agents SDK, CrewAI, smolagents or the Vercel AI SDK. In other agents you mark each step yourself.</p>
       <p class="soft">Steps that pay, send or book are never repeated. You get a stand-in instead.</p>
     </div>
     <div>
 <pre tabindex="0"><code>from fathom_sdk import record, find_cause
 
-run = record(coding_agent, "Fix the rounding bug")
+run = record(research_agent, "Total sales, 2022 to 2024")
 cause = find_cause(run, failed)
 print(cause.explanation)</code></pre>
-<pre class="out"><code id="said">Doing 'choose_file' (steps[2]) again, the run failed 3 of 18 times. Keeping it and redoing only what follows, it failed 18 of 18 times. <span class="hit">So this step decided the failure.</span></code></pre>
+<pre class="out"><code id="said">Doing 'final_answer' (steps[4]) again, the run failed 0 of 4 times. Keeping it and redoing only what follows, it failed 4 of 4 times. <span class="hit">So this step decided the failure.</span></code></pre>
     </div>
   </div>
 </section>
@@ -252,29 +252,29 @@ print(cause.explanation)</code></pre>
     <thead><tr><th scope="col">Agent</th><th scope="col">Hidden mistake</th><th scope="col">Right answer</th><th scope="col">Fathom gave it</th></tr></thead>
     <tbody id="unseen"></tbody>
   </table>
-  <p class="soft" style="margin-top:22px">With four LangChain and LangGraph agents it was right <span id="frameworks">399</span> of 400 times. All of these are simple cases with a simulated model. The harder test, with a real one, comes next.</p>
+  <p class="soft" style="margin-top:22px">With four LangChain and LangGraph agents it was right <span id="frameworks">400</span> of 400 times. All of these are simple cases with a simulated model. The harder test, with a real one, comes next.</p>
   <div class="need">
     <div><h3>You need</h3><ul>
-      <li>An agent written in Python, with LangChain or without</li>
+      <li>An agent written in Python, JavaScript or TypeScript</li>
       <li>A way to run it again, on your machine or a test system</li>
       <li>A check in code that tells a good result from a bad one</li>
     </ul></div>
     <div><h3>It cannot help when</h3><ul>
       <li>All you have is a log file</li>
       <li>Nobody can say what the right result was</li>
-      <li>You cannot afford the extra model calls, about 24 replays per failure</li>
+      <li>You cannot afford the extra model calls, about 21 replays per failure</li>
     </ul></div>
   </div>
 </section>
 
 <svg class="shore" data-tints="deep" data-under="mid" aria-hidden="true"></svg>
 <section class="sheet" id="proof">
-  <h2>392 proofs. One was wrong.</h2>
-  <div class="fleet" id="proofs" role="img" aria-label="392 ships, one of them marked as wrong"></div>
+  <h2>347 proofs. None was wrong.</h2>
+  <div class="fleet" id="proofs" role="img" aria-label="347 ships, all of them home"></div>
   <p class="soft">We searched 150 failures of a real language model, 20 times each. These are all the times Fathom said “proven”.</p>
   <div class="facts">
-    <div><h3>It blames no step by mistake: <span id="silent">99.5%</span></h3><p class="soft">When no step was to blame, it said so.</p></div>
-    <div><h3>It names the guilty step: <span id="named">82%</span></h3><p class="soft">This is the part we still have to improve.</p></div>
+    <div><h3>It blames no step by mistake: <span id="silent">100%</span></h3><p class="soft">When no step was to blame, it said so.</p></div>
+    <div><h3>It names the guilty step: <span id="named">84.5%</span></h3><p class="soft">This is the part we still have to improve.</p></div>
     <div><h3>Fathom <span id="fathom">94%</span>, AI judge <span id="judge">33%</span></h3><p class="soft">On 18 failures with a known guilty step. The judge reads the log and guesses. Both used the same small model.</p></div>
   </div>
 </section>
@@ -294,8 +294,8 @@ print(cause.explanation)</code></pre>
 <svg class="shore coast" data-tints="mid shallow shoal tidal land" data-under="deep" aria-hidden="true"></svg>
 <section class="sheet land" id="try">
   <h2>Find your step</h2>
-  <p class="lead soft">Free and open source. The demo needs no API key, and nothing leaves your computer.</p>
-  <div class="command"><code id="clone" tabindex="0">git clone https://github.com/abhishektiwari8626-ctrl/Fathom.git</code><button class="button" type="button" id="copy">Copy</button></div>
+  <p class="lead soft">Free and open source. Install it, then type <code>fathom demo</code>. It needs no API key, and nothing leaves your computer.</p>
+  <div class="command"><code id="clone" tabindex="0">pip install git+https://github.com/abhishektiwari8626-ctrl/Fathom</code><button class="button" type="button" id="copy">Copy</button></div>
   <div class="actions"><a class="button main" href="https://github.com/abhishektiwari8626-ctrl/Fathom#quick-start">Open the quick start</a></div>
 </section>
 </main>
@@ -828,7 +828,7 @@ print(cause.explanation)</code></pre>
 
   // ── Counts, each ship is one ──
   const ships = (id, count, name, picked) => { $(id).innerHTML = Array.from({ length: count }, (_, i) => `<i${picked(i) ? ` class="${name}"` : ''}></i>`).join(''); };
-  ships('proofs', 392, 'no', (i) => i === 247);
+  ships('proofs', 347, 'no', () => false);
   ships('hundred', 100, 'one', (i) => [4, 11, 18, 27, 32, 39, 45, 53, 60, 66, 78, 84, 91].includes(i));
 
   // benchmarks/results/unseen.md

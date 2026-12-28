@@ -36,10 +36,11 @@ def test_the_run_at_the_top_is_the_recorded_one():
 def test_the_proofs_and_shares_are_the_published_results():
     (row,) = [row for row in rows_of("accuracy.md") if row[0] == "unselected (150)" and row[1] == "default"]
     right, proofs = re.match(r"([\d.]+)% of (\d+)", row[2]).groups()
-    assert f"<h2>{proofs} proofs. One was wrong.</h2>" in PAGE and f"ships('proofs', {proofs}, 'no', (i) => i === " in PAGE
-    assert f"{(int(proofs) - 1) / int(proofs):.1%}" == f"{right}%"
+    assert f"<h2>{proofs} proofs. None was wrong.</h2>" in PAGE and f"ships('proofs', {proofs}, 'no', () => false)" in PAGE
+    assert float(right) == 100
     assert row[3].startswith(f"{float(shown('named')):.1f}%")
-    assert row[5] == f"{shown('silent')}%"
+    assert row[5] == f"{float(shown('silent')):.1f}%"
+    assert f"about {row[7]} replays per failure" in PAGE
 
     found = {row[0]: row[2] for row in rows_of("real.md") if len(row) > 2}
     assert found["Fathom"].startswith(f"{shown('fathom')}%")

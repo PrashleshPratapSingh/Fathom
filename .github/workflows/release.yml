@@ -52,7 +52,7 @@ jobs:
         with:
           name: packages
           path: packages
-      - run: gh release create "$GITHUB_REF_NAME" packages/* --title "Fathom ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/${GITHUB_REF_NAME}.md"
+      - run: gh release create "$GITHUB_REF_NAME" packages/* docs/fathom.mp4 --title "Fathom ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/${GITHUB_REF_NAME}.md"
         env:
           GH_TOKEN: ${{ github.token }}
 
