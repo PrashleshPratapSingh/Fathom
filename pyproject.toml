@@ -3,8 +3,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "fathom-sdk"
-version = "0.2.0"
+name = "fathom-replay"
+version = "0.3.0"
 description = "Record an AI agent, replay it from any step, and prove which step made it fail."
 readme = "README.md"
 license = "MIT"

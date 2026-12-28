@@ -1,0 +1,90 @@
+# Runs when a version tag such as v0.3.0 is pushed: builds both packages, tries them out and attaches them to a release.
+# Publishing on PyPI and npm starts once the repository variable PUBLISH is set to "true". PyPI then needs this workflow
+# as a "trusted publisher" of the project fathom-replay, and npm the same for its package. No token is stored anywhere.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The tag must name the version of both packages
+        run: |
+          python - <<'PY'
+          import json, os, tomllib
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          versions = {tomllib.load(open("pyproject.toml", "rb"))["project"]["version"], json.load(open("js/package.json"))["version"]}
+          assert versions == {tag}, f"the tag says {tag}, the packages say {versions}"
+          PY
+      - run: pip install build && python -m build --outdir packages
+      - run: npm ci && npm pack --pack-destination ../packages
+        working-directory: js
+      - name: Install the finished package and use it
+        run: |
+          python -m venv /tmp/try && /tmp/try/bin/pip install packages/*.whl
+          cd /tmp && /tmp/try/bin/fathom --help && /tmp/try/bin/python -c "from fathom_sdk import record; assert record(lambda: 1).result == 1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - run: gh release create "$GITHUB_REF_NAME" packages/* --title "Fathom ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/${GITHUB_REF_NAME}.md"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  pypi:
+    if: vars.PUBLISH == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - run: mkdir dist && mv packages/*.whl packages/*.tar.gz dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  npm:
+    if: vars.PUBLISH == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - run: npm publish packages/*.tgz --provenance --access public

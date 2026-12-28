@@ -11,6 +11,7 @@ import httpx
 
 from fathom_sdk.check import Check, compare, load_baseline, save_baseline
 from fathom_sdk.client import FathomClient
+from fathom_sdk.demo import run_demo
 from fathom_sdk.importer import import_langfuse, import_trace
 from fathom_sdk.replay import ReplayError
 
@@ -18,6 +19,9 @@ from fathom_sdk.replay import ReplayError
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="fathom", description="Find the step that made an AI agent fail.")
     commands = parser.add_subparsers(required=True, metavar="command")
+
+    demo = commands.add_parser("demo", help="watch Fathom find a mistake, without a server or an API key")
+    demo.set_defaults(run=lambda options: run_demo() and 0)
 
     load = commands.add_parser("import", help="show traces from OpenTelemetry or Langfuse in Fathom")
     load.add_argument("files", nargs="*", type=Path, help="JSON or JSON Lines, from OTLP or Langfuse")
