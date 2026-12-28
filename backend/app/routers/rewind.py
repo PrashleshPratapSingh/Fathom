@@ -7,7 +7,6 @@ and updates the run status.
 Owner: Rushikesh
 """
 
-from collections import deque
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -15,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.enums import SpanStatus
+from app.services.rewind_engine import find_downstream_spans, mark_rewound
 from app.models import TraceRun, TraceSpan, Evaluation
 from app.schemas import RewindRequest, RewindResponse
 
@@ -57,31 +56,9 @@ async def rewind_run(
             detail=f"Span {payload.span_id} not found in run {run_id}",
         )
 
-    # Fetch all spans for this run to build child mapping
-    result = await db.execute(
-        select(TraceSpan).where(TraceSpan.run_id == run_id)
-    )
-    all_spans = result.scalars().all()
-    span_map = {s.id: s for s in all_spans}
-
-    # Build adjacency list: parent_id -> list of child_ids
-    children_map: dict[UUID, list[UUID]] = {}
-    for s in all_spans:
-        if s.parent_span_id:
-            children_map.setdefault(s.parent_span_id, []).append(s.id)
-
-    # Find all downstream descendants using BFS
-    downstream_ids: list[UUID] = []
-    queue = deque(children_map.get(payload.span_id, []))
-    while queue:
-        curr_id = queue.popleft()
-        downstream_ids.append(curr_id)
-        queue.extend(children_map.get(curr_id, []))
-
     # 1. Update target span with repaired input
     target_span.input_data = payload.mutated_input
-    target_span.status = SpanStatus.REWOUND.value
-    target_span.error_message = None  # Clear the previous error!
+    mark_rewound(target_span)
 
     # 2. Generate simulated successful output based on repaired input
     if target_span.name == "lookup_customer_order":
@@ -128,12 +105,9 @@ async def rewind_run(
     # 4. Downstream spans status update if re_execute is requested
     re_executed_ids: list[UUID] = []
     if payload.re_execute:
-        for d_id in downstream_ids:
-            d_span = span_map.get(d_id)
-            if d_span:
-                d_span.status = SpanStatus.REWOUND.value
-                d_span.error_message = None
-                re_executed_ids.append(d_id)
+        for child in await find_downstream_spans(db, payload.span_id, run_id):
+            mark_rewound(child)
+            re_executed_ids.append(child.id)
 
     # 5. Check if the entire run is now healed
     run.status = "completed"
