@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-pytest.importorskip("agents", reason="the OpenAI Agents SDK is not installed")
+# Not just "agents": this repository has a folder of that name.
+pytest.importorskip("agents.models.interface", reason="the OpenAI Agents SDK is not installed")
 
 from agents import Agent, ModelResponse, Runner, function_tool, set_tracing_disabled
 from agents.models.interface import Model

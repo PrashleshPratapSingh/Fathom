@@ -208,7 +208,8 @@ def test_secrets_in_traces_are_hidden(client, backend):
     assert sent(client, backend)["book"]["input_data"] == {"api_key": "[hidden]"}
 
 
-def test_a_running_program_reports_through_opentelemetry(backend):
+def test_a_running_program_reports_through_opentelemetry(backend, monkeypatch):
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)  # the CrewAI tests switch it off
     pytest.importorskip("opentelemetry.sdk", reason="OpenTelemetry is not installed")
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
