@@ -19,12 +19,15 @@ classifiers = [
     "Topic :: Software Development :: Debuggers",
 ]
 
+[project.scripts]
+fathom = "fathom_sdk.cli:main"
+
 [project.urls]
 Repository = "https://github.com/abhishektiwari8626-ctrl/Fathom"
 
 [project.optional-dependencies]
 agents = ["openai>=1.40"]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "numpy", "openai>=1.40", "langchain>=1.0", "langchain-openai>=1.0"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "numpy", "openai>=1.40", "langchain>=1.0", "langchain-openai>=1.0", "opentelemetry-sdk>=1.20"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["fathom_sdk"]
