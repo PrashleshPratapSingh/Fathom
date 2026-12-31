@@ -4,13 +4,17 @@
 
 **Find the step that made your AI agent fail, with proof instead of a guess.**
 
-[![CI](https://github.com/abhishektiwari8626-ctrl/Fathom/actions/workflows/ci.yml/badge.svg)](https://github.com/abhishektiwari8626-ctrl/Fathom/actions/workflows/ci.yml)
+[![CI](https://github.com/PrashleshPratapSingh/Fathom/actions/workflows/ci.yml/badge.svg)](https://github.com/PrashleshPratapSingh/Fathom/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [What it is](#what-is-fathom) · [Quick start](#quick-start) · [Your own agent](#use-it-on-your-own-agent) · [How it works](#how-it-works) · [Results](#results) · [Limits](#limits) · [The research](docs/RESEARCH.md)
 
 </div>
+
+### Project contributors
+
+[Prashlesh Pratap Singh](https://github.com/PrashleshPratapSingh/Fathom/commit/24cbff5f93fcec57a406af1a7d4336a6427921fd) built the database schema, trace ingestion API and Python SDK. Each recorded span points to its parent, so a developer can follow a nested call back through a run. [Abhishek Tiwari](https://github.com/PrashleshPratapSingh/Fathom/pull/2) contributed the evaluation engine, test agent and regression exporter. See also [Abhishek’s repository](https://github.com/abhishektiwari8626-ctrl/Fathom).
 
 ![A failed run drawn as a voyage of 11 steps. Started again at step 5, 19 of 20 replays come home. Started at step 6, all 20 sink. So step 5 decided the failure](docs/voyage.gif)
 
@@ -19,7 +23,7 @@
 [Watch the whole idea in one minute](docs/fathom.mp4).*
 
 ```bash
-pip install git+https://github.com/abhishektiwari8626-ctrl/Fathom
+pip install git+https://github.com/PrashleshPratapSingh/Fathom
 fathom demo        # an agent fails and Fathom finds the step: a few seconds, no API key, no server
 ```
 
@@ -55,7 +59,7 @@ Everything runs on your own machine.
 `fathom demo` needs only Python 3.10 or newer. For the web UI you also need Docker. No API key: the demo agent uses a stand-in for the model.
 
 ```bash
-git clone https://github.com/abhishektiwari8626-ctrl/Fathom.git
+git clone https://github.com/PrashleshPratapSingh/Fathom.git
 cd Fathom
 docker compose up --build --wait        # API and web UI on http://localhost:8000
 pip install -e .
@@ -275,7 +279,7 @@ refunds = Check(agent, failed=lambda run: run.result != "refunded", cases="cases
 the agent became worse. A change that makes no difference is stopped at most 5% of the time.
 
 ```yaml
-- uses: abhishektiwari8626-ctrl/Fathom@main
+- uses: PrashleshPratapSingh/Fathom@main
   with: { file: fathom_checks.py }
 ```
 
@@ -462,7 +466,7 @@ To run the refund agent on a real model, start any OpenAI-compatible server, `pi
 - Shared blame, surveys and fixes in the JavaScript library
 - Packages on PyPI and npm
 
-Did you try it on your own agent? [Tell us how it went](https://github.com/abhishektiwari8626-ctrl/Fathom/issues/new?template=tried-it.yml), five short questions.
+Did you try it on your own agent? [Tell us how it went](https://github.com/PrashleshPratapSingh/Fathom/issues/new?template=tried-it.yml), five short questions.
 Bug reports and pull requests are welcome.
 
 ## License
